@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pixie · share images on Freenet</title>
 <style>
-  :root { color-scheme: light dark; --accent: #b65cf0; --logo: #9b3fe0; --logo-soft: #d6aefb; --accent-ink: #fff; --line: color-mix(in srgb, CanvasText 15%, transparent);
+  :root { color-scheme: light dark; --accent: #b65cf0; --logo: #9b3fe0; --logo-soft: #d6aefb; --amber: #f2b632; --amber-ink: #8a5a00; --accent-ink: #fff; --line: color-mix(in srgb, CanvasText 15%, transparent);
           --soft: color-mix(in srgb, CanvasText 5%, transparent); --muted: color-mix(in srgb, CanvasText 65%, transparent); }
   * { box-sizing: border-box; }
   body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
@@ -14,10 +14,16 @@
   header h1 .logo { width: 2.75rem; height: 2.75rem; flex: none; }
   /* vertical-align: middle centers the badge on the lowercase letters of "Pixie",
      using the browser's own font metrics (so it holds in Safari's font and Chrome's) */
-  header h1 .version { display: inline-block; vertical-align: middle; margin-left: .5rem; padding: .1rem .5rem; border-radius: 999px;
-                       font-size: .8rem; line-height: 1.4; font-weight: 600; letter-spacing: 0; color: var(--logo);
-                       background: color-mix(in srgb, var(--logo) 12%, transparent); }
-  @media (prefers-color-scheme: dark) { header h1 .version { color: var(--logo-soft); background: color-mix(in srgb, var(--logo) 30%, transparent); } }
+  header h1 .badge { display: inline-block; vertical-align: middle; margin-left: .5rem; padding: .1rem .55rem; border-radius: 999px;
+                     font-size: .8rem; line-height: 1.4; font-weight: 600; letter-spacing: 0; }
+  header h1 .version { color: var(--logo); background: color-mix(in srgb, var(--logo) 12%, transparent); }
+  header h1 .author { margin-left: .35rem; font-weight: 500; color: var(--amber-ink); background: color-mix(in srgb, var(--amber) 18%, transparent); }
+  header h1 .author a { color: inherit; font-weight: 700; text-decoration: none; }
+  header h1 .author a:hover, header h1 .author a:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+  @media (prefers-color-scheme: dark) {
+    header h1 .version { color: var(--logo-soft); background: color-mix(in srgb, var(--logo) 30%, transparent); }
+    header h1 .author { color: var(--amber); background: color-mix(in srgb, var(--amber) 16%, transparent); }
+  }
   header p { margin: .25rem 0 0; color: var(--muted); }
   h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
   button { font: inherit; font-weight: 600; padding: .5rem 1rem; border: 1px solid var(--line); border-radius: .5rem;
@@ -51,22 +57,39 @@
   .warn { color: #b7791f; }
   #status { margin: 0; min-height: 1.5em; color: var(--muted); }
   #status.error { color: #e0454f; }
-  #uploads { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: .75rem; }
-  #uploads li { border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr); }
+  #uploads { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .9rem; }
+  #uploads li { border: 1px solid var(--line); border-radius: .75rem; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
   #uploads .thumb { display: block; aspect-ratio: 4 / 3; background: var(--soft); }
   #uploads img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  #uploads .tile { display: grid; place-items: center; align-content: center; gap: .15rem; font-size: .75rem; color: var(--muted);
+  #uploads .tile { display: grid; place-items: center; align-content: center; gap: .35rem; font-size: .75rem; color: var(--muted);
                    text-decoration: none; text-align: center; padding: .5rem; }
-  #uploads .tile b { font-size: 1.5rem; line-height: 1; color: var(--accent); }
-  #uploads .info { padding: .4rem .5rem; font-size: .75rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; }
-  #uploads .info span { flex: 1 1 100%; }
+  #uploads .tile svg { width: 1.75rem; height: 1.75rem; color: var(--logo); }
+  #uploads .meta { padding: .6rem .75rem 0; font-size: .8rem; line-height: 1.4; min-width: 0; }
+  #uploads .meta div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #uploads .meta .main { font-weight: 600; font-variant-numeric: tabular-nums; }
+  #uploads .meta .sub { color: var(--muted); }
+  #uploads .actions { display: flex; gap: .4rem; padding: .6rem .75rem .75rem; margin-top: auto; }
+  #uploads .act { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: .3rem; padding: .35rem .55rem;
+                  border: 1px solid var(--line); border-radius: 999px; background: transparent; color: inherit;
+                  font-size: .75rem; font-weight: 600; white-space: nowrap; transition: border-color .15s, color .15s, background .15s; }
+  #uploads .act svg { width: .9rem; height: .9rem; flex: none; }
+  #uploads .act:hover, #uploads .act:focus-visible { border-color: var(--logo); color: var(--logo); outline: none; }
+  #uploads .act.done { border-color: transparent; color: var(--logo); background: color-mix(in srgb, var(--logo) 14%, transparent); }
+  #uploads .act.forget { flex: none; width: 1.95rem; padding: .35rem 0; color: var(--muted); }
+  #uploads .act.forget:hover, #uploads .act.forget:focus-visible { border-color: #e0454f; color: #e0454f; }
+  #uploads .act.forget.confirm { width: auto; padding: .35rem .7rem; border-color: #e0454f; background: #e0454f; color: #fff; }
+  @media (prefers-color-scheme: dark) {
+    #uploads .act:hover, #uploads .act:focus-visible, #uploads .act.done { color: var(--logo-soft); border-color: var(--logo-soft); }
+    #uploads .act.done { border-color: transparent; background: color-mix(in srgb, var(--logo) 28%, transparent); }
+    #uploads .tile svg { color: var(--logo-soft); }
+  }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1><svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg><span class="name">Pixie<span class="version" title="Pixie version (from build.zig.zon)"><!-- pixie:version --></span></span></h1>
+    <h1><svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg><span class="name">Pixie<span class="badge version" title="Pixie version (from build.zig.zon)"><!-- pixie:version --></span><span class="badge author">Made by <a href="https://github.com/brianvar" target="_blank" rel="noopener noreferrer">holdmylatte</a></span></span></h1>
     <p>Share images on Freenet: public with a page and a raw image link, or encrypted so only people with the link can see them.</p>
   </header>
 
@@ -531,6 +554,55 @@ async function copy(text, button) {
   }
 }
 
+// Small line icons (24x24, drawn with currentColor) for the upload cards.
+const ICON = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const ICONS = {
+  link: ICON('<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1-1"/>'),
+  image: ICON('<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="9" cy="9" r="1.8"/><path d="m20.5 15-5-5-11 10.5"/>'),
+  key: ICON('<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14 9l2 2"/>'),
+  trash: ICON('<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>'),
+  lock: ICON('<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>'),
+};
+
+/** A pill button that copies `text()` and briefly shows "Copied". */
+function copyButton(icon, label, text, title) {
+  const b = document.createElement("button");
+  b.className = "act";
+  b.title = title;
+  const show = (l) => { b.innerHTML = icon; b.append(l); };
+  show(label);
+  b.onclick = async () => {
+    try { await navigator.clipboard.writeText(text()); show("Copied"); b.classList.add("done"); }
+    catch { show("Can't copy"); }
+    setTimeout(() => { show(label); b.classList.remove("done"); }, 1400);
+  };
+  return b;
+}
+
+/** A trash button that asks "Forget?" first (no dialog: the sandbox may not allow one). */
+function forgetButton(key) {
+  const b = document.createElement("button");
+  b.className = "act forget";
+  b.title = "Remove from this list. The image stays on Freenet.";
+  b.setAttribute("aria-label", "Forget");
+  const reset = () => { b.classList.remove("confirm"); b.innerHTML = ICONS.trash; };
+  reset();
+  let timer;
+  b.onclick = async () => {
+    if (!b.classList.contains("confirm")) {
+      b.classList.add("confirm");
+      b.textContent = "Forget?";
+      timer = setTimeout(reset, 3000);
+      return;
+    }
+    clearTimeout(timer);
+    await uploads.sendText(`remove ${key}`);
+    await refreshUploads();
+  };
+  b.onblur = () => { clearTimeout(timer); reset(); };
+  return b;
+}
+
 let keptAlive = false;
 
 /** "<key> <secret|-|locked> <info>" lines from the uploads delegate, newest first. */
@@ -558,11 +630,10 @@ async function refreshUploads() {
       thumb = document.createElement(locked ? "div" : "a");
       thumb.className = "thumb tile";
       if (!locked) thumb.href = `/v1/contract/web/${key}/#k=${secret}`;
-      const icon = document.createElement("b");
-      icon.textContent = "🔒";
+      thumb.innerHTML = ICONS.lock;
       const label = document.createElement("span");
       label.textContent = locked ? "Encrypted · from another Pixie version" : "Encrypted";
-      thumb.append(icon, label);
+      thumb.append(label);
     } else {
       thumb = document.createElement("a");
       thumb.className = "thumb";
@@ -574,30 +645,31 @@ async function refreshUploads() {
       img.onerror = () => { thumb.classList.add("tile"); thumb.textContent = "Not reachable right now"; };
       thumb.append(img);
     }
-    const row = document.createElement("div");
-    row.className = "info";
-    const text = document.createElement("span");
-    text.textContent = [info.w && info.h ? `${info.w}×${info.h}` : "", info.s ? pixieSize(info.s) : "",
-                        info.t ? new Date(info.t).toLocaleDateString() : ""].filter(Boolean).join(" · ");
+
+    // two short lines: what it is, then when (and how often it was viewed)
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const main = document.createElement("div");
+    main.className = "main";
+    main.textContent = [info.w && info.h ? `${info.w}×${info.h}` : "", info.s ? pixieSize(info.s) : ""].filter(Boolean).join(" · ") || "Image";
+    const sub = document.createElement("div");
+    sub.className = "sub";
+    const date = document.createElement("span");
+    date.textContent = info.t ? new Date(info.t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
     const views = document.createElement("span");
-    const button = (label, onclick, title = "") => {
-      const b = document.createElement("button");
-      b.className = "small";
-      b.textContent = label;
-      b.title = title;
-      b.onclick = () => onclick(b);
-      return b;
-    };
-    row.append(text);
-    if (sealed && !locked) row.append(button("Secret link", (b) => copy(sealedUrl(key, secret), b), "Copy the link, key included"));
+    sub.append(date, views);
+    meta.append(main, sub);
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    if (sealed && !locked) actions.append(copyButton(ICONS.key, "Secret link", () => sealedUrl(key, secret), "Copy the link, key included"));
     if (!sealed) {
-      views.hidden = true;
       counters.push([views, key]);
-      row.append(views, button("Page", (b) => copy(pageUrl(key), b)), button("Raw", (b) => copy(pageUrl(key) + info.f, b)));
+      actions.append(copyButton(ICONS.link, "Page", () => pageUrl(key), "Copy the page link"),
+                     copyButton(ICONS.image, "Raw", () => pageUrl(key) + info.f, "Copy the raw image link"));
     }
-    row.append(button("Forget", async () => { await uploads.sendText(`remove ${key}`); await refreshUploads(); },
-                      "Remove from this list. The image stays on Freenet."));
-    li.append(thumb, row);
+    actions.append(forgetButton(key));
+    li.append(thumb, meta, actions);
     return li;
   }));
   $("uploads-note").textContent = items.length
@@ -610,7 +682,7 @@ async function refreshUploads() {
     for (const [el, key] of counters.slice(0, KEEP_ALIVE)) {
       try {
         const state = await client.contract("pixie_views", base58Decode(key)).get();
-        if (state) { el.textContent = viewsLabel(Math.floor((state.length - 8) / 8)); el.hidden = false; }
+        if (state) el.textContent = `${el.previousSibling?.textContent ? " · " : ""}${viewsLabel(Math.floor((state.length - 8) / 8))}`;
       } catch {}
     }
     if (!keptAlive) {
