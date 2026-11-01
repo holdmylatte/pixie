@@ -41,6 +41,7 @@ pub fn build(b: *std.Build) void {
     gen_page.addFileArg2(b.path("web/viewer.html"), .{});
     gen_page.addFileArg2(b.path("web/sealed.html"), .{});
     gen_page.addFileArg2(dep.path("js/freenet.js"), .{});
+    gen_page.addFileArg2(b.path("build.zig.zon"), .{}); // .version, shown next to the logo
     const page = gen_page.addOutputFileArg2("index.html", .{});
     const sealed_viewer = b.createModule(.{ .root_source_file = gen_page.addOutputFileArg2("sealed_viewer.zig", .{}) });
     sealed.root_module.addImport("sealed_viewer", sealed_viewer);

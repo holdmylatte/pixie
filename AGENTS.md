@@ -125,7 +125,10 @@ through `{{views_code}}`.
   Shared code goes in `common.zig` / `archive.zig`.
 - Inline scripts in `web/*.html` must never contain `</script` or `<!--`. The
   uploader page holds the viewers only as JSON with `<`, `>`, `&` escaped.
-- `web/index.html` must contain `<!-- pixie:templates -->` and the exact tag
+- **The version** shown next to the logo is `.version` in build.zig.zon, put in
+  place of `<!-- pixie:version -->` by the gen tool, as it is ("1.0.0").
+  Bump it there; it changes only the uploader page (and so its key), not images.
+- `web/index.html` must contain `<!-- pixie:templates -->`, `<!-- pixie:version -->` and the exact tag
   `<script src="freenet.js"></script>` once each; each viewer must contain
   `<script src="pixie:freenet.js"></script>` once. The gen tool checks.
 - Viewer templates must not contain `{{` except real placeholders.
@@ -141,10 +144,12 @@ through `{{views_code}}`.
   allows only `data:` images, so the icon is an inline SVG data URL (`PIXIE_ICON`).
   The viewers don't set one: that would change new image keys, and for the pinned
   encrypted viewer the contract too.
-- **Don't subscribe from pages to contracts that change** (like the counter). A
-  subscription outlives the page on the node, so every reload leaves a dead
-  subscriber, and each later update logs "Failed to send update notification to
-  client (channel closed)". The public viewer reads the count once. The
+- **The public viewer doesn't subscribe to the counter** (it reads the count
+  once). The node does drop a closed client's subscriptions (the socket close
+  triggers its Disconnect cleanup), but the old viewer subscribed and then the next
+  page load updated the same contract within milliseconds, racing that cleanup:
+  each reload logged one "Failed to send update notification to client (channel
+  closed)" ERROR. Harmless, but noisy. Live counts aren't needed anyway. The
   uploader's keep-alive subscriptions are to images, which never change.
 - **Editing web/sealed.html, or a freenet.js change in the library, changes the
   pinned hash, so pixie_sealed's code, so every future encrypted key.** Old

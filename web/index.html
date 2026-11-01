@@ -12,6 +12,12 @@
   main { max-width: 760px; margin: 0 auto; padding: 2rem 1.25rem 4rem; display: grid; gap: 1.5rem; }
   header h1 { margin: 0; font-size: 2rem; letter-spacing: -.02em; display: flex; align-items: center; gap: .35rem; }
   header h1 .logo { width: 2.75rem; height: 2.75rem; flex: none; }
+  /* vertical-align: middle centers the badge on the lowercase letters of "Pixie",
+     using the browser's own font metrics (so it holds in Safari's font and Chrome's) */
+  header h1 .version { display: inline-block; vertical-align: middle; margin-left: .5rem; padding: .1rem .5rem; border-radius: 999px;
+                       font-size: .8rem; line-height: 1.4; font-weight: 600; letter-spacing: 0; color: var(--logo);
+                       background: color-mix(in srgb, var(--logo) 12%, transparent); }
+  @media (prefers-color-scheme: dark) { header h1 .version { color: var(--logo-soft); background: color-mix(in srgb, var(--logo) 30%, transparent); } }
   header p { margin: .25rem 0 0; color: var(--muted); }
   h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
   button { font: inherit; font-weight: 600; padding: .5rem 1rem; border: 1px solid var(--line); border-radius: .5rem;
@@ -60,7 +66,7 @@
 <body>
 <main>
   <header>
-    <h1><svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg>Pixie</h1>
+    <h1><svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg><span class="name">Pixie<span class="version" title="Pixie version (from build.zig.zon)"><!-- pixie:version --></span></span></h1>
     <p>Share images on Freenet: public with a page and a raw image link, or encrypted so only people with the link can see them.</p>
   </header>
 

@@ -1,7 +1,7 @@
 //! pixie-gen-page: builds the uploader page and the encrypted-viewer pin from
 //! their parts. Run by build.zig.
 //!
-//!   pixie-gen-page <index.html> <viewer.html> <sealed.html> <freenet.js> <out.html> <out_pin.zig>
+//!   pixie-gen-page <index.html> <viewer.html> <sealed.html> <freenet.js> <build.zig.zon> <out.html> <out_pin.zig>
 //!
 //! Each image carries a viewer page, which the uploader writes into the
 //! image's archive. The viewers need freenet.js, so:
@@ -12,7 +12,9 @@
 //!    as a JSON script block: `<script type="application/json" id="pixie-templates">`
 //!    with `{"viewer", "sealed", "sealed_blake3"}`. `<`, `>` and `&` are escaped as
 //!    \u003c etc., so nothing inside can end the block early;
-//! 3. `out_pin.zig` gets the encrypted viewer's exact bytes and BLAKE3 hash. The
+//! 3. the `.version` from build.zig.zon goes into index.html in place of
+//!    `<!-- pixie:version -->`, as it is (e.g. "1.0.0");
+//! 4. `out_pin.zig` gets the encrypted viewer's exact bytes and BLAKE3 hash. The
 //!    pixie_sealed contract imports it as `sealed_viewer` and accepts only that
 //!    page, so every encrypted link runs the same audited viewer.
 //!
@@ -24,33 +26,34 @@ const Io = std.Io;
 
 const client_tag = "<script src=\"pixie:freenet.js\"></script>";
 const templates_marker = "<!-- pixie:templates -->";
+const version_marker = "<!-- pixie:version -->";
 const max_file = 16 * 1024 * 1024;
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const io = init.io;
     const args = try init.minimal.args.toSlice(arena);
-    if (args.len != 7) {
-        std.debug.print("usage: pixie-gen-page <index.html> <viewer.html> <sealed.html> <freenet.js> <out.html> <out_pin.zig>\n", .{});
+    if (args.len != 8) {
+        std.debug.print("usage: pixie-gen-page <index.html> <viewer.html> <sealed.html> <freenet.js> <build.zig.zon> <out.html> <out_pin.zig>\n", .{});
         return error.InvalidArgs;
     }
     const cwd = Io.Dir.cwd();
-    var inputs: [4][]u8 = undefined;
-    for (&inputs, args[1..5]) |*data, path| {
+    var inputs: [5][]u8 = undefined;
+    for (&inputs, args[1..6]) |*data, path| {
         data.* = cwd.readFileAlloc(io, path, arena, .limited(max_file)) catch |err| {
             std.debug.print("pixie-gen-page: cannot read {s}: {t}\n", .{ path, err });
             return err;
         };
     }
-    const out = generate(arena, inputs[0], inputs[1], inputs[2], inputs[3]) catch |err| {
+    const out = generate(arena, inputs[0], inputs[1], inputs[2], inputs[3], inputs[4]) catch |err| {
         std.debug.print("pixie-gen-page: {t}\n", .{err});
         return err;
     };
-    try cwd.writeFile(io, .{ .sub_path = args[5], .data = out.index });
-    try cwd.writeFile(io, .{ .sub_path = args[6], .data = out.pin });
+    try cwd.writeFile(io, .{ .sub_path = args[6], .data = out.index });
+    try cwd.writeFile(io, .{ .sub_path = args[7], .data = out.pin });
 }
 
-pub const Error = error{ MissingTemplatesMarker, MissingClientTag, ClientContainsScriptEnd, InvalidUtf8 } || std.mem.Allocator.Error;
+pub const Error = error{ MissingTemplatesMarker, MissingVersionMarker, MissingVersion, InvalidVersion, MissingClientTag, ClientContainsScriptEnd, InvalidUtf8 } || std.mem.Allocator.Error;
 
 pub const Output = struct {
     /// The uploader page.
@@ -59,8 +62,10 @@ pub const Output = struct {
     pin: []u8,
 };
 
-pub fn generate(gpa: std.mem.Allocator, index: []const u8, viewer: []const u8, sealed: []const u8, client: []const u8) Error!Output {
+pub fn generate(gpa: std.mem.Allocator, index: []const u8, viewer: []const u8, sealed: []const u8, client: []const u8, zon: []const u8) Error!Output {
     if (std.mem.count(u8, index, templates_marker) != 1) return error.MissingTemplatesMarker;
+    if (std.mem.count(u8, index, version_marker) != 1) return error.MissingVersionMarker;
+    const version = try zonVersion(zon);
     if (containsScriptEnd(client)) return error.ClientContainsScriptEnd;
     const inline_client = try std.mem.concat(gpa, u8, &.{ "<script>\n", client, "\n</script>" });
 
@@ -97,10 +102,26 @@ pub fn generate(gpa: std.mem.Allocator, index: []const u8, viewer: []const u8, s
     try appendZigString(gpa, &pin, sealed_page);
     try pin.appendSlice(gpa, ";\n");
 
+    const with_templates = try std.mem.replaceOwned(u8, gpa, index, templates_marker, json.items);
     return .{
-        .index = try std.mem.replaceOwned(u8, gpa, index, templates_marker, json.items),
+        .index = try std.mem.replaceOwned(u8, gpa, with_templates, version_marker, version),
         .pin = pin.items,
     };
+}
+
+/// The `.version = "..."` string of a build.zig.zon. Only the characters of a
+/// semantic version are allowed, so it can go into HTML as it is.
+fn zonVersion(zon: []const u8) Error![]const u8 {
+    const key = ".version = \"";
+    const start = (std.mem.indexOf(u8, zon, key) orelse return error.MissingVersion) + key.len;
+    const len = std.mem.indexOfScalar(u8, zon[start..], '"') orelse return error.MissingVersion;
+    const version = zon[start..][0..len];
+    if (version.len == 0) return error.InvalidVersion;
+    for (version) |c| switch (c) {
+        '0'...'9', 'a'...'z', 'A'...'Z', '.', '-', '+' => {},
+        else => return error.InvalidVersion,
+    };
+    return version;
 }
 
 fn withClient(gpa: std.mem.Allocator, page: []const u8, inline_client: []const u8) Error![]u8 {
@@ -222,20 +243,27 @@ test "zig strings reproduce the bytes" {
     try testing.expectEqualStrings("\"a\\\"b\\\\c\\nd\\x09\\xc3\\xa9\\x00\"", out.items);
 }
 
+test "version from build.zig.zon" {
+    try testing.expectEqualStrings("1.0.0", try zonVersion(".{\n    .name = .pixie,\n    .version = \"1.0.0\",\n}"));
+    try testing.expectError(error.MissingVersion, zonVersion(".{ .name = .pixie }"));
+    try testing.expectError(error.InvalidVersion, zonVersion(".{ .version = \"<b>\" }"));
+}
+
 test "generate inlines the client and the templates, and pins the encrypted viewer" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const index = "<body><!-- pixie:templates --><script src=\"freenet.js\"></script></body>";
+    const index = "<body><!-- pixie:version --><!-- pixie:templates --><script src=\"freenet.js\"></script></body>";
+    const zon = ".{ .version = \"1.0.0\" }";
     const viewer = "<p>{{file}}</p>" ++ client_tag;
     const sealed = "<p>secret</p>" ++ client_tag;
-    const out = try generate(a, index, viewer, sealed, "var x = 1;");
+    const out = try generate(a, index, viewer, sealed, "var x = 1;", zon);
 
     const sealed_page = "<p>secret</p><script>\nvar x = 1;\n</script>";
     const hash = blake3(sealed_page);
     const hash_hex = std.fmt.bytesToHex(hash, .lower);
     const expected = try std.mem.concat(a, u8, &.{
-        "<body><script type=\"application/json\" id=\"pixie-templates\">{\"viewer\":\"\\u003cp\\u003e{{file}}\\u003c/p\\u003e\\u003cscript\\u003e\\nvar x = 1;\\n\\u003c/script\\u003e\"," ++
+        "<body>1.0.0<script type=\"application/json\" id=\"pixie-templates\">{\"viewer\":\"\\u003cp\\u003e{{file}}\\u003c/p\\u003e\\u003cscript\\u003e\\nvar x = 1;\\n\\u003c/script\\u003e\"," ++
             "\"sealed\":\"\\u003cp\\u003esecret\\u003c/p\\u003e\\u003cscript\\u003e\\nvar x = 1;\\n\\u003c/script\\u003e\"," ++
             "\"sealed_blake3\":\"",
         &hash_hex,
@@ -245,8 +273,10 @@ test "generate inlines the client and the templates, and pins the encrypted view
     try testing.expect(std.mem.indexOf(u8, out.pin, "pub const page = \"<p>secret</p><script>\\nvar x = 1;\\n</script>\";") != null);
     try testing.expect(std.mem.indexOf(u8, out.pin, "pub const blake3 = [32]u8{ 0x") != null);
 
-    try testing.expectError(error.MissingTemplatesMarker, generate(a, "<body></body>", viewer, sealed, ""));
-    try testing.expectError(error.MissingClientTag, generate(a, index, "<p>no tag</p>", sealed, ""));
-    try testing.expectError(error.ClientContainsScriptEnd, generate(a, index, viewer, sealed, "x = '</SCRIPT>'"));
-    try testing.expectError(error.InvalidUtf8, generate(a, index, viewer, "\xff" ++ client_tag, ""));
+    try testing.expectError(error.MissingTemplatesMarker, generate(a, "<body><!-- pixie:version --></body>", viewer, sealed, "", zon));
+    try testing.expectError(error.MissingVersionMarker, generate(a, "<body><!-- pixie:templates --></body>", viewer, sealed, "", zon));
+    try testing.expectError(error.MissingVersion, generate(a, index, viewer, sealed, "", ".{}"));
+    try testing.expectError(error.MissingClientTag, generate(a, index, "<p>no tag</p>", sealed, "", zon));
+    try testing.expectError(error.ClientContainsScriptEnd, generate(a, index, viewer, sealed, "x = '</SCRIPT>'", zon));
+    try testing.expectError(error.InvalidUtf8, generate(a, index, viewer, "\xff" ++ client_tag, "", zon));
 }
