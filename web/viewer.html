@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Image · Pixie</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif;
+         background: Canvas; color: CanvasText; }
+  main { width: min(96vw, 1400px); padding: 1.5rem 0; display: grid; gap: .75rem; justify-items: center; }
+  img { max-width: 100%; max-height: 82vh; width: auto; height: auto; border-radius: 6px; }
+  .meta { margin: 0; font-size: .85rem; opacity: .7; }
+  .links { width: min(92vw, 640px); display: grid; grid-template-columns: auto 1fr auto; gap: .4rem .6rem; align-items: center; font-size: .85rem; }
+  input { font: .8rem ui-monospace, monospace; padding: .35rem .5rem; width: 100%; border: 1px solid #8884; border-radius: 4px;
+          background: transparent; color: inherit; }
+  button { font: inherit; padding: .25rem .6rem; border: 1px solid #8886; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <a href="{{file}}"><img src="{{file}}" width="{{width}}" height="{{height}}" alt="Image shared with Pixie"></a>
+  <p class="meta">{{width}} × {{height}} · {{size}} · {{kind}}<span id="views" hidden></span></p>
+  <div class="links" id="links" hidden>
+    <span>Page</span><input id="page" readonly><button data-copy="page">Copy</button>
+    <span>Raw image</span><input id="raw" readonly><button data-copy="raw">Copy</button>
+  </div>
+  {{back}}
+</main>
+<script src="pixie:freenet.js"></script>
+<script>
+"use strict";
+
+// Works without JavaScript too: the image and its link are plain HTML.
+
+const VIEWS_CODE = "{{views_code}}"; // code hash of the pixie_views contract
+const MAX_VIEWS = 10000;             // max_tokens in src/views.zig
+
+(function () {
+  const p = location.pathname.split("/");
+  if (p[1] !== "v1" || p[2] !== "contract" || p[3] !== "web" || !p[4]) return;
+  const base = `${location.protocol}//${location.host}/v1/contract/web/${p[4]}/`;
+  document.getElementById("page").value = base;
+  document.getElementById("raw").value = base + "{{file}}";
+  document.getElementById("links").hidden = false;
+  for (const b of document.querySelectorAll("button[data-copy]")) {
+    b.onclick = () => {
+      const input = document.getElementById(b.dataset.copy);
+      input.select();
+      navigator.clipboard?.writeText(input.value).then(() => { b.textContent = "Copied"; }, () => {});
+    };
+  }
+  countView(p[4]).catch(() => {}); // the counter is a nice-to-have; never break the page over it
+})();
+
+// One view = one random 8-byte token added to this image's counter
+// (contract id = BLAKE3(views code hash || this image's id)). The token says
+// nothing about who viewed.
+async function countView(imageKey) {
+  if (!/^[0-9a-f]{64}$/.test(VIEWS_CODE)) return;
+  const client = await FreenetClient.connect();
+  const counter = client.contractAt(blake3(concatBytes(hexToBytes(VIEWS_CODE), base58Decode(imageKey))), VIEWS_CODE);
+  if ((await counter.get()) === null) return; // this image has no counter
+  await counter.update(crypto.getRandomValues(new Uint8Array(8)));
+  const show = (state) => {
+    if (!state) return;
+    const n = Math.max(0, Math.floor((state.length - 8) / 8));
+    const el = document.getElementById("views");
+    el.textContent = ` · ${n >= MAX_VIEWS ? `${MAX_VIEWS.toLocaleString()}+` : n.toLocaleString()} ${n === 1 ? "view" : "views"}`;
+    el.hidden = false;
+  };
+  show(await counter.get());
+  await counter.subscribe(async () => show(await counter.get()));
+}
+</script>
+</body>
+</html>

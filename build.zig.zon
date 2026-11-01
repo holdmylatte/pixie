@@ -1,0 +1,18 @@
+.{
+    .name = .pixie,
+    .version = "0.1.0",
+    .fingerprint = 0xaadbd38aa9c1aee9,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .freenet = .{ .path = "../freenet-zig" },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "tools",
+        "web",
+        "README.md",
+        "AGENTS.md",
+    },
+}

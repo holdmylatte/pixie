@@ -1,0 +1,193 @@
+# AGENTS.md: Pixie
+
+An image-sharing app on Freenet: public images (page link, raw image link,
+view counter) and encrypted images (one secret link). Built on `freenet-zig`,
+expected next to this folder at `../freenet-zig`.
+
+**Read `../freenet-zig/AGENTS.md` first.** Its constraints apply here: Zig
+0.17, no Node.js/npm in the project, no external build tools, commutative
+merges, byte-exact wire formats.
+
+## Files
+
+```
+src/image.zig       pixie_image: public image (one instance per image)
+src/sealed.zig      pixie_sealed: encrypted image + the format, Padmé, reference seal/open, test vector
+src/views.zig       pixie_views: view counter of a public image (params = the image's id)
+src/uploads.zig     uploads delegate: the user's list; encrypted images' secrets bound to the storing origin
+src/archive.zig     tar.xz -> files (strict), shared by the contracts
+src/common.zig      max_image, max_page, formats, hasMagic (shared; see "Gotchas")
+web/index.html      uploader: compression, packing (tar, stored xz, state), encryption, list
+web/viewer.html     public viewer template: {{file}} {{width}} {{height}} {{size}} {{kind}} {{back}} {{views_code}}
+web/sealed.html     encrypted viewer (no placeholders: identical for every encrypted image; PINNED)
+tools/gen_page.zig  build step: viewers + freenet.js -> JSON block in the uploader page, and the
+                    generated module `sealed_viewer` (`blake3`, `page`) that pixie_sealed imports
+build.zig           addContract x3, addDelegate, gen step, addWebApp, addTests (+ gen tool tests)
+```
+
+## Commands
+
+```sh
+zig build test
+zig build
+```
+
+Running on a node: see README.md.
+
+## Formats (the Zig files are the source of truth)
+
+Public image (`src/image.zig`):
+
+```
+state    = [u64 BE meta len][meta JSON][u64 BE archive len][archive: tar.xz]
+meta     = {"pixie":1,"file":"image.<ext>","mime":"<type>","width":W,"height":H,"size":N}
+archive  = exactly index.html (<= 128 KiB) and image.<ext> (N bytes, <= 4 MiB)
+params   = BLAKE3(state)
+```
+
+Encrypted image (`src/sealed.zig`):
+
+```
+state     = [u64 BE 0: no metadata][u64 BE archive len][archive]
+archive   = tar in a STORED xz (uncompressed LZMA2 chunks only): index.html + image.sealed
+sealed    = "PXSEALv1" | nonce 12 | commit 32 | AES-256-GCM(plaintext) | tag 16   (AAD = first 52 bytes)
+plaintext = [u32 BE inner len][{"mime","width","height","size"}][image][zeros], length = Padmé bucket
+keys      = HKDF-SHA256(salt "", secret): "pixie-sealed v1 key", "pixie-sealed v1 commit"
+index.html must be the pinned viewer: BLAKE3(index.html) == sealed_viewer.blake3
+link      = .../v1/contract/web/<key>/#k=<base64url secret, 43 chars>
+```
+
+View counter (`src/views.zig`): params = image id (32 bytes); state =
+`"PXVIEWS1"` ++ sorted unique u64 BE tokens, capped at 10,000 by keeping the
+lowest; delta = tokens. The uploader creates it (state `"PXVIEWS1"`) right
+after the image; the public viewer adds one random token per page view.
+Counter id = BLAKE3(views code hash || image id); the viewer gets the code hash
+through `{{views_code}}`.
+
+## Decisions and why
+
+- **One contract per image, whose state is a web app**, so the node serves
+  viewer and raw file directly. Content-addressed and immutable; the image
+  contracts reuse the library web container's update/summary/delta.
+- **Separate contract for encrypted images.** pixie_image's guarantee ("this is
+  a checked image") can't hold for ciphertext, so the two must be
+  distinguishable by code hash.
+- **Ciphertext in the archive as `image.sealed`**, not in the web app's
+  metadata. The first version put it in the metadata, and the node's gateway
+  refused to serve the page: it caps metadata at 1 kB (`MAX_METADATA_SIZE` in
+  freenet-core's app_packaging.rs; it also caps the packed site at 100 MB). The
+  viewer GETs its own state and reads the archive in plain JS, so the contract
+  requires a stored xz (`archive.isStoredXz`): every valid encrypted image can be
+  opened by the pinned viewer, which has no LZMA decoder.
+- **Key commitment** (HKDF "commit" output stored in clear): AES-GCM isn't key-
+  committing, so without it one ciphertext could show different images under
+  two links.
+- **Padmé padding, enforced by the contract** (plaintext length must be a fixed
+  point of padme), so a sloppy client can't leak exact sizes.
+- **Random secret per upload**, no deduplication: convergent encryption would
+  let anyone holding a candidate image confirm it was shared.
+- **The encrypted viewer is pinned** (the user chose this): pixie_sealed accepts
+  only the page built from web/sealed.html, by BLAKE3 hash. Otherwise any
+  uploader could ship their own page inside an "encrypted image" and it would run
+  whenever the link is opened: a hidden read receipt (writing to a contract on
+  each open), a fake prompt, misleading content. Pinned, every encrypted link runs
+  the one audited page, which only GETs its own contract. The hash covers the
+  page with freenet.js inlined, so it's generated at build time
+  (tools/gen_page.zig → `sealed_viewer` module, added to the contract with
+  `root_module.addImport`). The uploader checks its copy against
+  `TEMPLATES.sealed_blake3` before encrypting. The public viewer isn't pinned (its
+  page is filled in per image).
+- **No counter, no requests besides its own GET, on encrypted images** (the
+  user's requirement). The public viewer's counter uses anonymous random tokens.
+- **Secrets in the delegate are bound to the origin** (the attested web-app
+  contract id that stored them). Otherwise any Freenet app could ask the uploads
+  delegate for the list and get every key. The cost: a new Pixie build (new id)
+  sees older encrypted entries as "locked".
+- **Viewers are real HTML files, assembled at build time** by
+  `tools/gen_page.zig`, because both need freenet.js (WebSocket GET for the
+  encrypted one, the counter for the public one). The uploader reads them from a
+  JSON `<script>` block and writes them into each image.
+- **Plain JS crypto via WebCrypto** (HKDF, AES-GCM); BLAKE3/base58 come from the
+  inlined freenet.js. No Wasm in pages.
+- The packer exists in Zig (library `webapp.tar`/`xzStore`, tests only) and in
+  JS (real uploads). They needn't be byte-identical; both must produce what the
+  contracts accept. `pixieSeal` must match `seal` byte for byte (the test vector).
+
+## Gotchas
+
+- **The node's gateway refuses web-app states with metadata over 1 kB or a packed
+  archive over 100 MB** ("failed unpacking contract" in the browser). Public
+  images keep their metadata JSON small (`max_metadata` = 1024); encrypted images
+  have none.
+
+- **Never import one contract file from another.** Its `comptime {
+  exportContract }` would run too, giving the Wasm module two sets of exports.
+  Shared code goes in `common.zig` / `archive.zig`.
+- Inline scripts in `web/*.html` must never contain `</script` or `<!--`. The
+  uploader page holds the viewers only as JSON with `<`, `>`, `&` escaped.
+- `web/index.html` must contain `<!-- pixie:templates -->` and the exact tag
+  `<script src="freenet.js"></script>` once each; each viewer must contain
+  `<script src="pixie:freenet.js"></script>` once. The gen tool checks.
+- Viewer templates must not contain `{{` except real placeholders.
+- `PIXIE_MAX_IMAGE` (page) = `max_image`; `MAX_VIEWS` (pages) = `max_tokens`.
+- **Changing a contract file changes every future key of that kind** (also
+  library changes it uses and Zig upgrades); changing `web/viewer.html` or
+  freenet.js changes new public images' bytes, hence keys. Old links keep working.
+- **Changing `src/uploads.zig` orphans users' upload lists.**
+- The encrypted viewer reloads on `hashchange` (a new key in the same tab).
+- **Editing web/sealed.html, or a freenet.js change in the library, changes the
+  pinned hash, so pixie_sealed's code, so every future encrypted key.** Old
+  encrypted links keep working under the old contract code.
+- The pinned page must stay valid UTF-8 (the gen tool checks): the browser gets
+  it from JSON as a string and re-encodes it, and only valid UTF-8 comes back as
+  the same bytes.
+- src/sealed.zig can't go in `addTests(.sources)`, since it needs the generated
+  `sealed_viewer` import; build.zig has its own test for it.
+- The shell forwards the top-level fragment to the iframe (shell_bridge.js,
+  capped at 8192 chars) and keeps it in the address bar.
+
+## Verification status (keep honest)
+
+- **Zig: not compiled yet.** Written without a Zig toolchain (no network in the
+  agent environment), following the 0.17 patterns freenet-zig uses. New APIs
+  not used by the library yet: `std.json.parseFromSliceLeaky`,
+  `std.crypto.kdf.hkdf.HkdfSha256`, `std.crypto.aead.aes_gcm.Aes256Gcm`,
+  `std.crypto.timing_safe.eql`, `std.sort.asc`, `std.ascii.indexOfIgnoreCase`,
+  `std.unicode.utf8ValidateSlice`, `std.crypto.hash.Blake3.hash`,
+  `Run.addOutputFileArg2`, `Module.addImport` with a generated file. Expect small
+  compile fixes.
+- **Viewer pinning: checked end to end** (with the gen step emulated). The viewer
+  bytes the browser writes into an encrypted image (after the JSON/UTF-8 round
+  trip, with non-ASCII characters) are identical to the pinned page and hash to
+  the pinned value. The Zig string escaping of the generated module round-trips.
+  With a tampered pin, the uploader refuses to upload and sends nothing.
+- **Encryption format: cross-checked.** The test vector in `src/sealed.zig` was
+  computed with Python `cryptography` (OpenSSL) from the spec. The page's
+  `pixieSeal` (browser WebCrypto, run in Node) produces exactly those bytes, and
+  an encrypted state uploaded from Chromium decrypts with Python using the key
+  from its link (correct Padmé bucket, zero padding, one-file archive). Zig's
+  `seal` is asserted against the same vector, once the tests run.
+- **JS packer** (tar + stored xz + state): verified with liblzma and Python's
+  `tarfile` (sizes 24 B to 4 MiB).
+- **Pages: run in headless Chromium against a fake node** (the gen step and
+  freenet-pack emulated in Python with the same algorithm). Public upload; public
+  viewer counting 1 → 2 views; encrypted upload; encrypted viewer decrypting,
+  refusing a missing key and a wrong key, and recovering when the key changes in
+  the same tab; zero counter requests from the encrypted viewer; uploads list with
+  public, encrypted and "locked" entries.
+- **Live node:** the user opened an encrypted image on a real node. It failed
+  because of the gateway's 1 kB metadata cap, which led to the `image.sealed`
+  layout (re-verified with the fake node: empty metadata, stored archive, pinned
+  viewer intact, decryption in Chromium and Python). Still open: raw links opened directly, `<img>` across
+  contracts in the sandbox (the sandbox CSP seen in freenet-core 0.2.44 allows
+  the node's origin and `blob:`), `crypto.subtle` in the sandboxed iframe,
+  fragment forwarding (the shell source says yes), the viewers' WebSocket
+  requests.
+
+## Not done yet / ideas
+
+- Always-on pinning via a delegate (needs delegate outbound requests in freenet-zig).
+- River integration (README "For other apps").
+- Migrating encrypted entries to a new Pixie build (e.g. an "export links" view
+  in the old version).
+- Albums (signed, updatable list contract); upload progress / longer timeouts.

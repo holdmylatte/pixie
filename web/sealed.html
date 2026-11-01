@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Encrypted image · Pixie</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif;
+         background: Canvas; color: CanvasText; }
+  main { width: min(96vw, 1400px); padding: 1.5rem 0; display: grid; gap: .75rem; justify-items: center; text-align: center; }
+  img { max-width: 100%; max-height: 82vh; width: auto; height: auto; border-radius: 6px; }
+  .meta { margin: 0; font-size: .85rem; opacity: .7; }
+  #msg { max-width: 34rem; }
+  #msg.error { color: #e0454f; }
+  .links { width: min(92vw, 640px); display: grid; grid-template-columns: auto 1fr auto; gap: .4rem .6rem; align-items: center; font-size: .85rem; }
+  input { font: .8rem ui-monospace, monospace; padding: .35rem .5rem; width: 100%; border: 1px solid #8884; border-radius: 4px;
+          background: transparent; color: inherit; }
+  button { font: inherit; padding: .25rem .6rem; border: 1px solid #8886; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <p id="msg">Decrypting…</p>
+  <img id="img" alt="Encrypted image shared with Pixie" hidden>
+  <p class="meta" id="meta" hidden></p>
+  <div class="links" id="links" hidden>
+    <span>Link</span><input id="link" readonly><button id="copy">Copy</button>
+  </div>
+  <p class="meta" id="note" hidden>Encrypted: only people with this exact link can see the image. It can't be deleted or revoked.</p>
+</main>
+<noscript><p>This image is encrypted; viewing it needs JavaScript.</p></noscript>
+<script src="pixie:freenet.js"></script>
+<script>
+"use strict";
+
+// Format: src/sealed.zig. This page is the same for every encrypted image, and
+// pinned: pixie_sealed accepts only these exact bytes (with freenet.js inlined),
+// so editing this file means a new pixie_sealed contract version.
+// It talks to nothing but this image's own contract (no counter, no tracking).
+
+const $ = (id) => document.getElementById(id);
+const fail = (text) => { $("msg").textContent = text; $("msg").className = "error"; };
+
+function fromBase64url(s) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(s)) return null;
+  return Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "="), (c) => c.charCodeAt(0));
+}
+
+async function deriveKeys(secret) {
+  const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]);
+  const derive = async (info) => new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(info) }, base, 256));
+  return { enc: await derive("pixie-sealed v1 key"), commit: await derive("pixie-sealed v1 commit") };
+}
+
+function sniff(b) {
+  const at = (off, s) => s.split("").every((c, i) => b[off + i] === c.charCodeAt(0));
+  if (at(0, "RIFF") && at(8, "WEBP")) return "image/webp";
+  if (at(0, "\x89PNG\r\n\x1a\n")) return "image/png";
+  if (at(0, "\xff\xd8\xff")) return "image/jpeg";
+  if (at(0, "GIF87a") || at(0, "GIF89a")) return "image/gif";
+  if (at(4, "ftyp") && (at(8, "avif") || at(8, "avis"))) return "image/avif";
+  return null;
+}
+
+/**
+ * The files in a web-app state: [u64 BE metadata length][metadata][u64 BE archive length][archive],
+ * the archive being a tar inside an .xz of "uncompressed" LZMA2 chunks. pixie_sealed
+ * accepts no other kind of archive, so no LZMA decoder is needed. (Integrity comes from
+ * the contract's content address and from AES-GCM, so the xz checksums are skipped.)
+ */
+function readArchive(state) {
+  const view = new DataView(state.buffer, state.byteOffset, state.byteLength);
+  const metaLen = Number(view.getBigUint64(0));
+  const xz = state.subarray(16 + metaLen, 16 + metaLen + Number(view.getBigUint64(8 + metaLen)));
+  // stream header (12 bytes), block header ((byte 12 + 1) * 4 bytes), then the chunks
+  const parts = [];
+  let total = 0;
+  for (let pos = 12 + (xz[12] + 1) * 4; ;) {
+    const control = xz[pos];
+    if (control === 0x00) break;
+    if (control !== 0x01 && control !== 0x02) throw new Error("compressed archive");
+    const n = ((xz[pos + 1] << 8) | xz[pos + 2]) + 1;
+    if (pos + 3 + n > xz.length) throw new Error("truncated archive");
+    parts.push(xz.subarray(pos + 3, pos + 3 + n));
+    total += n;
+    pos += 3 + n;
+  }
+  const tar = new Uint8Array(total);
+  parts.reduce((off, p) => { tar.set(p, off); return off + p.length; }, 0);
+  // ustar: 512-byte headers (name at 0, octal size at 124), data padded to 512
+  const text = (b) => new TextDecoder().decode(b).replace(/\0[\s\S]*$/, "");
+  const files = {};
+  for (let off = 0; off + 512 <= tar.length;) {
+    const header = tar.subarray(off, off + 512);
+    if (header.every((b) => b === 0)) break;
+    const size = parseInt(text(header.subarray(124, 136)).trim(), 8);
+    if (!(size >= 0) || off + 512 + size > tar.length) throw new Error("bad tar entry");
+    files[text(header.subarray(0, 100))] = tar.subarray(off + 512, off + 512 + size);
+    off += 512 + Math.ceil(size / 512) * 512;
+  }
+  return files;
+}
+
+function size(n) {
+  return n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// A different key in the same tab (the shell forwards fragment changes): start over.
+window.addEventListener("hashchange", () => location.reload());
+
+(async () => {
+  const p = location.pathname.split("/");
+  if (p[1] !== "v1" || p[2] !== "contract" || p[3] !== "web" || !p[4]) return fail("Open this page through a Freenet node.");
+  const imageKey = p[4];
+  const k = new URLSearchParams(location.hash.slice(1)).get("k");
+  const secret = k && fromBase64url(k);
+  if (!secret) return fail("This image is encrypted, and the link is missing its key (the part after #k=). Ask for the full link.");
+  if (!crypto.subtle) return fail("This browser can't decrypt images here (WebCrypto is unavailable).");
+
+  let state;
+  try {
+    const client = await FreenetClient.connect({ reconnect: false });
+    state = await client.contractAt(imageKey).get();
+    client.close();
+  } catch (err) {
+    return fail(`Couldn't load the image: ${err.message}`);
+  }
+  if (!state) return fail("Couldn't find this image on Freenet.");
+
+  // image.sealed = "PXSEALv1" | nonce 12 | commit 32 | ciphertext + tag
+  let meta;
+  try { meta = readArchive(state)["image.sealed"]; } catch { meta = null; }
+  if (!meta || meta.length < 52 + 16 || new TextDecoder().decode(meta.subarray(0, 8)) !== "PXSEALv1") return fail("This isn't an encrypted Pixie image.");
+
+  const keys = await deriveKeys(secret);
+  const commit = meta.subarray(20, 52);
+  if (!keys.commit.every((b, i) => b === commit[i])) return fail("This link's key doesn't belong to this image.");
+  let plain;
+  try {
+    const aes = await crypto.subtle.importKey("raw", keys.enc, "AES-GCM", false, ["decrypt"]);
+    plain = new Uint8Array(await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: meta.subarray(8, 20), additionalData: meta.subarray(0, 52), tagLength: 128 }, aes, meta.subarray(52)));
+  } catch {
+    return fail("The image couldn't be decrypted: it's damaged or the key is wrong.");
+  }
+
+  // [u32 BE inner length][inner JSON][image][zero padding]
+  const innerLen = new DataView(plain.buffer).getUint32(0);
+  let inner;
+  try { inner = JSON.parse(new TextDecoder().decode(plain.subarray(4, 4 + innerLen))); } catch { inner = null; }
+  const image = inner && plain.subarray(4 + innerLen, 4 + innerLen + inner.size);
+  if (!image || image.length !== inner.size || sniff(image) !== inner.mime) return fail("The decrypted data isn't a valid image.");
+
+  $("img").src = URL.createObjectURL(new Blob([image], { type: inner.mime }));
+  $("img").width = inner.width;
+  $("img").height = inner.height;
+  $("img").hidden = false;
+  $("msg").hidden = true;
+  $("meta").textContent = `${inner.width} × ${inner.height} · ${size(inner.size)} · ${inner.mime.slice(6).toUpperCase()} · encrypted`;
+  $("meta").hidden = false;
+  $("link").value = `${location.protocol}//${location.host}/v1/contract/web/${imageKey}/#k=${k}`;
+  $("links").hidden = false;
+  $("note").hidden = false;
+  $("copy").onclick = () => {
+    $("link").select();
+    navigator.clipboard?.writeText($("link").value).then(() => { $("copy").textContent = "Copied"; }, () => {});
+  };
+})();
+</script>
+</body>
+</html>

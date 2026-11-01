@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixie · share images on Freenet</title>
+<style>
+  :root { color-scheme: light dark; --accent: #b65cf0; --accent-ink: #fff; --line: color-mix(in srgb, CanvasText 15%, transparent);
+          --soft: color-mix(in srgb, CanvasText 5%, transparent); --muted: color-mix(in srgb, CanvasText 65%, transparent); }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+  main { max-width: 760px; margin: 0 auto; padding: 2rem 1.25rem 4rem; display: grid; gap: 1.5rem; }
+  header h1 { margin: 0; font-size: 2rem; letter-spacing: -.02em; }
+  header h1 span { color: var(--accent); }
+  header p { margin: .25rem 0 0; color: var(--muted); }
+  h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
+  button { font: inherit; font-weight: 600; padding: .5rem 1rem; border: 1px solid var(--line); border-radius: .5rem;
+           background: var(--soft); color: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.small { font-size: .8rem; padding: .25rem .6rem; }
+  .card { border: 1px solid var(--line); border-radius: .75rem; padding: 1.25rem; }
+  #drop { border: 2px dashed var(--line); border-radius: .75rem; padding: 2.5rem 1rem; text-align: center; cursor: pointer; }
+  #drop.over, #drop:focus-visible { border-color: var(--accent); background: var(--soft); outline: none; }
+  #drop p { margin: .25rem 0; }
+  .hint { color: var(--muted); font-size: .875rem; }
+  .options { display: grid; gap: .5rem; }
+  .opt { display: flex; gap: .5rem; align-items: baseline; font-size: .9rem; }
+  #preview { display: grid; gap: 1rem; justify-items: center; }
+  #preview canvas { max-width: 100%; border-radius: .5rem; }
+  .row { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: center; }
+  .links { display: grid; grid-template-columns: auto 1fr auto; gap: .5rem .75rem; align-items: center; }
+  .links input { font: .8rem ui-monospace, monospace; padding: .4rem .5rem; width: 100%; border: 1px solid var(--line);
+                 border-radius: .375rem; background: var(--soft); color: inherit; }
+  #result img { display: block; max-width: 100%; max-height: 260px; margin: 0 auto 1rem; border-radius: .5rem; }
+  .warn { color: #b7791f; }
+  #status { margin: 0; min-height: 1.5em; color: var(--muted); }
+  #status.error { color: #e0454f; }
+  #uploads { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: .75rem; }
+  #uploads li { border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr); }
+  #uploads .thumb { display: block; aspect-ratio: 4 / 3; background: var(--soft); }
+  #uploads img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #uploads .tile { display: grid; place-items: center; align-content: center; gap: .15rem; font-size: .75rem; color: var(--muted);
+                   text-decoration: none; text-align: center; padding: .5rem; }
+  #uploads .tile b { font-size: 1.5rem; line-height: 1; color: var(--accent); }
+  #uploads .info { padding: .4rem .5rem; font-size: .75rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; }
+  #uploads .info span { flex: 1 1 100%; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Pixie<span>✦</span></h1>
+    <p>Share images on Freenet: public with a page and a raw image link, or encrypted so only people with the link can see them.</p>
+  </header>
+
+  <section id="drop" tabindex="0" role="button" aria-label="Choose an image">
+    <p><strong>Drop an image here</strong>, paste one, or click to choose</p>
+    <p class="hint">Compressed to WebP by default (longest side up to 2048 px, about 1 MB). Location and camera data is removed.</p>
+    <input type="file" id="file" accept="image/*" hidden>
+  </section>
+
+  <div class="options">
+    <label class="opt"><input type="checkbox" id="encrypt">
+      <span><strong>Encrypt.</strong> Only people with the link can see the image. No raw image link, no view counter.</span></label>
+    <label class="opt"><input type="checkbox" id="original">
+      <span>Keep the original file. No compression, and any metadata in the file (such as location) is shared too.</span></label>
+  </div>
+
+  <section id="preview" class="card" hidden>
+    <canvas id="preview-canvas"></canvas>
+    <p id="preview-info" class="hint"></p>
+    <div class="row">
+      <button id="upload" class="primary" disabled>Share on Freenet</button>
+      <button id="cancel">Choose another</button>
+    </div>
+  </section>
+
+  <section id="result" class="card" hidden>
+    <h2 id="result-title">Shared</h2>
+    <img id="result-img" alt="The shared image">
+    <div class="links">
+      <span id="result-page-label">Page</span><input id="result-page" readonly><button class="small" data-copy="result-page">Copy</button>
+      <span class="public-only">Raw image</span><input class="public-only" id="result-raw" readonly><button class="small public-only" data-copy="result-raw">Copy</button>
+      <span class="public-only">Key</span><input class="public-only" id="result-key" readonly><button class="small public-only" data-copy="result-key">Copy</button>
+    </div>
+    <p class="hint public-only">Anyone on Freenet can open these links on their own node (the key is what matters; their port may differ).
+      Images can't be deleted or changed.</p>
+    <p class="hint warn sealed-only">Anyone who gets this link can see the image, and it can't be deleted or revoked.
+      Share it only with people you trust. It's also saved under “Your uploads”, on your own node.</p>
+    <div class="row"><a id="result-open" href="">Open the page</a></div>
+  </section>
+
+  <p id="status">Connecting to your Freenet node…</p>
+
+  <section>
+    <h2>Your uploads</h2>
+    <ul id="uploads"></ul>
+    <p id="uploads-note" class="hint">Kept privately on your own node.</p>
+  </section>
+</main>
+
+<!-- pixie:templates -->
+<script src="freenet.js"></script>
+<script>
+"use strict";
+
+// ---- packing: builds image states (keep in sync with src/image.zig and src/sealed.zig) ----
+
+const PIXIE_MAX_IMAGE = 4 * 1024 * 1024; // max_image in src/image.zig
+const PIXIE_FORMATS = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/avif": "avif" };
+const PIXIE_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+class PixieBytes {
+  constructor() { this.parts = []; this.length = 0; }
+  raw(b) { this.parts.push(b); this.length += b.length; return this; }
+  byte(v) { return this.raw(Uint8Array.of(v)); }
+  u32(v) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v, true); return this.raw(b); }
+  varint(v) {
+    while (v >= 0x80) { this.byte((v % 0x80) | 0x80); v = Math.floor(v / 0x80); }
+    return this.byte(v);
+  }
+  finish() {
+    const out = new Uint8Array(this.length);
+    let o = 0;
+    for (const p of this.parts) { out.set(p, o); o += p.length; }
+    return out;
+  }
+}
+
+const PIXIE_CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function pixieCrc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = PIXIE_CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** A ustar archive of [{ name, data }] (mode 0644, mtime 0, owner 0). */
+function pixieTar(files) {
+  const w = new PixieBytes();
+  for (const { name, data } of files) {
+    const h = new Uint8Array(512);
+    const put = (off, s) => { for (let i = 0; i < s.length; i++) h[off + i] = s.charCodeAt(i); };
+    const octal = (v, width) => v.toString(8).padStart(width - 1, "0") + "\0";
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(name)) throw new Error(`bad archive name ${name}`);
+    put(0, name);
+    put(100, octal(0o644, 8));          // mode
+    put(108, octal(0, 8));              // uid
+    put(116, octal(0, 8));              // gid
+    put(124, octal(data.length, 12));   // size
+    put(136, octal(0, 12));             // mtime
+    put(148, "        ");               // checksum, counted as spaces
+    put(156, "0");                      // regular file
+    put(257, "ustar\0");
+    put(263, "00");
+    let sum = 0;
+    for (const b of h) sum += b;
+    put(148, sum.toString(8).padStart(6, "0") + "\0 ");
+    w.raw(h).raw(data);
+    if (data.length % 512) w.raw(new Uint8Array(512 - (data.length % 512)));
+  }
+  return w.raw(new Uint8Array(1024)).finish(); // two zero blocks end the archive
+}
+
+/**
+ * A valid .xz stream that stores `data` uncompressed (LZMA2 "uncompressed"
+ * chunks, CRC32 check). The same format as xzStore in freenet-zig's
+ * src/webapp.zig. Images are already compressed, so nothing is lost.
+ */
+function pixieXzStore(data) {
+  if (data.length === 0) throw new Error("xz: empty input");
+  const w = new PixieBytes();
+  const flags = Uint8Array.of(0x00, 0x01); // check type 1 = CRC32
+  w.raw(Uint8Array.of(0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00)).raw(flags).u32(pixieCrc32(flags));
+
+  const blockStart = w.length;
+  const header = Uint8Array.of(12 / 4 - 1, 0x00, 0x21, 0x01, 0x00, 0, 0, 0); // one filter: LZMA2, 4 KiB dictionary
+  w.raw(header).u32(pixieCrc32(header));
+  const headerSize = w.length - blockStart;
+  for (let off = 0; off < data.length; off += 0x10000) {
+    const n = Math.min(0x10000, data.length - off);
+    w.raw(Uint8Array.of(off === 0 ? 0x01 : 0x02, (n - 1) >> 8, (n - 1) & 0xff)); // 0x01 resets the dictionary
+    w.raw(data.subarray(off, off + n));
+  }
+  w.byte(0x00); // end of LZMA2 data
+  const compressedSize = w.length - blockStart - headerSize;
+  while ((w.length - blockStart) % 4) w.byte(0);
+  w.u32(pixieCrc32(data));
+
+  const index = new PixieBytes();
+  index.byte(0x00).varint(1).varint(headerSize + compressedSize + 4).varint(data.length);
+  while (index.length % 4) index.byte(0);
+  const indexBytes = index.finish();
+  w.raw(indexBytes).u32(pixieCrc32(indexBytes));
+
+  const tail = new Uint8Array(6);
+  new DataView(tail.buffer).setUint32(0, (indexBytes.length + 4) / 4 - 1, true);
+  tail.set(flags, 4);
+  return w.u32(pixieCrc32(tail)).raw(tail).raw(Uint8Array.of(0x59, 0x5a)).finish();
+}
+
+/** [u64 BE metadata length][metadata][u64 BE archive length][archive] */
+function pixieState(metadata, archive) {
+  const out = new Uint8Array(16 + metadata.length + archive.length);
+  const v = new DataView(out.buffer);
+  v.setBigUint64(0, BigInt(metadata.length));
+  out.set(metadata, 8);
+  v.setBigUint64(8 + metadata.length, BigInt(archive.length));
+  out.set(archive, 16 + metadata.length);
+  return out;
+}
+
+function pixieSize(n) {
+  if (n < 1024) return `${n} bytes`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** Fills {{name}} placeholders in a viewer template. */
+function pixieFill(template, vars) {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, name) => {
+    if (!(name in vars)) throw new Error(`viewer template: no value for ${name}`);
+    return String(vars[name]);
+  });
+}
+
+/**
+ * Packs an encoded image into a public Pixie image state (src/image.zig).
+ * `viewer`: the viewer template; `viewsCode`: the pixie_views code hash (hex);
+ * `uploader`: this page's own key, for the viewer's "share your own" link.
+ */
+function pixiePack({ bytes, mime, width, height, viewer, viewsCode = "", uploader = "" }) {
+  const ext = PIXIE_FORMATS[mime];
+  if (!ext) throw new Error(`Pixie can't store ${mime} images`);
+  if (bytes.length === 0 || bytes.length > PIXIE_MAX_IMAGE) throw new Error(`images must be 1 byte to ${pixieSize(PIXIE_MAX_IMAGE)}`);
+  const meta = { pixie: 1, file: `image.${ext}`, mime, width, height, size: bytes.length }; // field order as in image.zig
+  const page = pixieFill(viewer, {
+    file: meta.file, width, height, size: pixieSize(bytes.length), kind: ext.toUpperCase(), views_code: viewsCode,
+    back: PIXIE_KEY.test(uploader) ? `<p class="meta"><a href="/v1/contract/web/${uploader}/">Share your own images with Pixie</a></p>` : "",
+  });
+  const enc = new TextEncoder();
+  const archive = pixieXzStore(pixieTar([
+    { name: "index.html", data: enc.encode(page) },
+    { name: meta.file, data: bytes },
+  ]));
+  return { state: pixieState(enc.encode(JSON.stringify(meta)), archive), meta };
+}
+
+/** Padmé: rounds a length up to its bucket so only a little of the size leaks (padme in src/sealed.zig). */
+function pixiePadme(len) {
+  if (len < 2) return len;
+  const e = 31 - Math.clz32(len);  // floor(log2 len)
+  const s = 32 - Math.clz32(e);    // floor(log2 e) + 1
+  const mask = (1 << (e - s)) - 1;
+  return (len + mask) & ~mask;
+}
+
+function pixieBase64url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** HKDF-SHA256 (empty salt) of the secret: the AES key and the key commitment. */
+async function pixieSealedKeys(secret) {
+  const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]);
+  const derive = async (info) => new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(info) }, base, 256));
+  return { enc: await derive("pixie-sealed v1 key"), commit: await derive("pixie-sealed v1 commit") };
+}
+
+/**
+ * Encrypts an image into a pixie_sealed state (src/sealed.zig). Returns the
+ * state and the secret for the link. `secret`/`nonce` are only passed by tests.
+ */
+async function pixieSeal({ bytes, mime, width, height, viewer },
+                         secret = crypto.getRandomValues(new Uint8Array(32)), nonce = crypto.getRandomValues(new Uint8Array(12))) {
+  if (!PIXIE_FORMATS[mime]) throw new Error(`Pixie can't store ${mime} images`);
+  if (bytes.length === 0 || bytes.length > PIXIE_MAX_IMAGE) throw new Error(`images must be 1 byte to ${pixieSize(PIXIE_MAX_IMAGE)}`);
+  if (!crypto.subtle) throw new Error("this browser can't encrypt here (WebCrypto is unavailable)");
+  const enc = new TextEncoder();
+  const inner = enc.encode(JSON.stringify({ mime, width, height, size: bytes.length }));
+  const plain = new Uint8Array(pixiePadme(4 + inner.length + bytes.length)); // zero padding
+  new DataView(plain.buffer).setUint32(0, inner.length);
+  plain.set(inner, 4);
+  plain.set(bytes, 4 + inner.length);
+
+  const keys = await pixieSealedKeys(secret);
+  const header = new Uint8Array(52);
+  header.set(enc.encode("PXSEALv1"), 0);
+  header.set(nonce, 8);
+  header.set(keys.commit, 20);
+  const aes = await crypto.subtle.importKey("raw", keys.enc, "AES-GCM", false, ["encrypt"]);
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: header, tagLength: 128 }, aes, plain));
+  const blob = new Uint8Array(header.length + ciphertext.length); // image.sealed
+  blob.set(header, 0);
+  blob.set(ciphertext, header.length);
+
+  // In the archive, not the web app's metadata: the node's gateway caps metadata at 1 kB.
+  const archive = pixieXzStore(pixieTar([
+    { name: "index.html", data: enc.encode(viewer) },
+    { name: "image.sealed", data: blob },
+  ]));
+  return { state: pixieState(new Uint8Array(0), archive), blob, secret: pixieBase64url(secret) };
+}
+
+/** The image type from the file's first bytes, or null. */
+function pixieSniff(b) {
+  const at = (off, s) => s.split("").every((c, i) => b[off + i] === c.charCodeAt(0));
+  if (at(0, "RIFF") && at(8, "WEBP")) return "image/webp";
+  if (at(0, "\x89PNG\r\n\x1a\n")) return "image/png";
+  if (at(0, "\xff\xd8\xff")) return "image/jpeg";
+  if (at(0, "GIF87a") || at(0, "GIF89a")) return "image/gif";
+  if (at(4, "ftyp") && (at(8, "avif") || at(8, "avis"))) return "image/avif";
+  return null;
+}
+
+// ---- end packing ----
+
+// ---- the app ----
+
+const TARGET = 1024 * 1024;  // aim for about 1 MB
+const STEPS = [[2048, 0.82], [2048, 0.7], [1600, 0.7], [1280, 0.6], [1024, 0.5]]; // [longest side, quality]
+const KEEP_ALIVE = 10;       // re-subscribe to this many recent uploads while the page is open
+const MAX_VIEWS = 10000;     // max_tokens in src/views.zig
+const VIEWS_EMPTY = new TextEncoder().encode("PXVIEWS1"); // a counter with no views
+
+// { viewer, sealed, sealed_blake3 }, from tools/gen_page.zig. `sealed` is the
+// pinned encrypted viewer: pixie_sealed accepts no other index.html.
+const TEMPLATES = JSON.parse(document.getElementById("pixie-templates").textContent);
+
+const $ = (id) => document.getElementById(id);
+const setStatus = (text, error = false) => { $("status").textContent = text; $("status").classList.toggle("error", error); };
+
+// This page's own key, from its URL: /v1/contract/web/<key>/
+const selfKey = (() => {
+  const p = location.pathname.split("/");
+  return p[1] === "v1" && p[2] === "contract" && p[3] === "web" && PIXIE_KEY.test(p[4] ?? "") ? p[4] : "";
+})();
+const pageUrl = (key) => `${location.protocol}//${location.host}/v1/contract/web/${key}/`;
+const sealedUrl = (key, secret) => `${pageUrl(key)}#k=${secret}`;
+const viewsLabel = (n) => `${n >= MAX_VIEWS ? `${MAX_VIEWS.toLocaleString()}+` : n.toLocaleString()} ${n === 1 ? "view" : "views"}`;
+
+let client = null;
+let uploads = null;     // the "uploads" delegate, if the node accepted it
+let lastFile = null;
+let prepared = null;    // { bytes, mime, width, height, bitmap, note }
+
+function toBlob(canvas, type, quality) {
+  return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+}
+
+/** Re-encodes to WebP (JPEG if the browser can't write WebP), shrinking until it's about 1 MB. */
+async function compress(bitmap) {
+  let smallest = null;
+  for (const [side, quality] of STEPS) {
+    const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+    const w = Math.max(1, Math.round(bitmap.width * scale));
+    const h = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bitmap, 0, 0, w, h);
+    let blob = await toBlob(canvas, "image/webp", quality);
+    if (!blob || blob.type !== "image/webp") {
+      // No WebP encoder (older Safari): JPEG, on white since JPEG has no transparency.
+      ctx.globalCompositeOperation = "destination-over";
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, w, h);
+      blob = await toBlob(canvas, "image/jpeg", quality);
+    }
+    if (!blob) throw new Error("Your browser couldn't encode the image.");
+    const candidate = { bytes: new Uint8Array(await blob.arrayBuffer()), mime: blob.type, width: w, height: h };
+    if (!smallest || candidate.bytes.length < smallest.bytes.length) smallest = candidate;
+    if (candidate.bytes.length <= TARGET) return candidate;
+  }
+  if (smallest.bytes.length <= PIXIE_MAX_IMAGE) return smallest;
+  throw new Error(`Couldn't get this image under ${pixieSize(PIXIE_MAX_IMAGE)}.`);
+}
+
+async function prepare(file) {
+  const original = new Uint8Array(await file.arrayBuffer());
+  const originalMime = pixieSniff(original);
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error("That doesn't look like an image your browser can open.");
+  }
+  const fits = originalMime && original.length <= PIXIE_MAX_IMAGE;
+  const describe = (mime) => PIXIE_FORMATS[mime]?.toUpperCase() ?? "image";
+
+  if ($("original").checked) {
+    if (fits) return { bytes: original, mime: originalMime, width: bitmap.width, height: bitmap.height, bitmap,
+                       note: `Original file, unchanged: ${describe(originalMime)}, ${bitmap.width}×${bitmap.height}, ${pixieSize(original.length)}.` };
+    const why = originalMime ? `it's over ${pixieSize(PIXIE_MAX_IMAGE)}` : "Pixie can only keep WebP, PNG, JPEG, GIF and AVIF files";
+    const out = await compress(bitmap);
+    return { ...out, bitmap, note: `Can't keep the original (${why}), so it was compressed: ${describe(out.mime)}, ${out.width}×${out.height}, ${pixieSize(out.bytes.length)}.` };
+  }
+  if (originalMime === "image/gif" && fits) {
+    // Re-encoding would flatten an animation to its first frame.
+    return { bytes: original, mime: originalMime, width: bitmap.width, height: bitmap.height, bitmap,
+             note: `GIF kept as it is so animations keep working: ${bitmap.width}×${bitmap.height}, ${pixieSize(original.length)}.` };
+  }
+  const out = await compress(bitmap);
+  return { ...out, bitmap,
+           note: `${pixieSize(original.length)} → ${pixieSize(out.bytes.length)} · ${describe(out.mime)} · ${out.width}×${out.height}` };
+}
+
+function drawPreview(bitmap) {
+  const canvas = $("preview-canvas");
+  const scale = Math.min(1, 640 / bitmap.width, 360 / bitmap.height);
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+}
+
+async function choose(file) {
+  if (!file) return;
+  lastFile = file;
+  prepared = null;
+  $("result").hidden = true;
+  $("upload").disabled = true;
+  setStatus("Preparing the image…");
+  try {
+    prepared = await prepare(file);
+    drawPreview(prepared.bitmap);
+    $("preview-info").textContent = prepared.note;
+    $("preview").hidden = false;
+    $("upload").disabled = !client;
+    setStatus(client ? "Ready to share." : "Waiting for your Freenet node…");
+  } catch (err) {
+    $("preview").hidden = true;
+    setStatus(err.message, true);
+  }
+}
+
+async function share() {
+  if (!prepared || !client) return;
+  $("upload").disabled = true;
+  $("cancel").disabled = true;
+  const encrypt = $("encrypt").checked;
+  try {
+    setStatus(`${encrypt ? "Encrypting and sharing" : "Sharing"} ${pixieSize(prepared.bytes.length)}…`);
+    const { bytes, mime, width, height } = prepared;
+    let key, secret = null, info;
+    if (encrypt) {
+      // pixie_sealed only accepts the pinned viewer; catch a mismatch here with a clear message.
+      if (bytesToHex(blake3(new TextEncoder().encode(TEMPLATES.sealed))) !== TEMPLATES.sealed_blake3) {
+        throw new Error("this page's encrypted-image viewer doesn't match the pinned one (rebuild Pixie)");
+      }
+      const sealed = await pixieSeal({ bytes, mime, width, height, viewer: TEMPLATES.sealed });
+      const image = client.contract("pixie_sealed", blake3(sealed.state)); // parameters = BLAKE3(state)
+      await image.put(sealed.state, { subscribe: true });
+      key = image.idString;
+      secret = sealed.secret;
+      info = { t: Date.now(), e: 1, w: width, h: height, s: bytes.length };
+      showResult({ key, secret, preview: URL.createObjectURL(new Blob([bytes], { type: mime })) });
+    } else {
+      const { state, meta } = pixiePack({ bytes, mime, width, height, viewer: TEMPLATES.viewer,
+                                          viewsCode: FreenetClient.contracts.pixie_views.codeHash, uploader: selfKey });
+      const image = client.contract("pixie_image", blake3(state)); // parameters = BLAKE3(state)
+      await image.put(state, { subscribe: true });
+      key = image.idString;
+      info = { t: Date.now(), f: meta.file, w: width, h: height, s: bytes.length };
+      showResult({ key, file: meta.file });
+      // The view counter: one pixie_views instance per image (parameters = the image's id).
+      try { await client.contract("pixie_views", image.id).put(VIEWS_EMPTY); }
+      catch (err) { console.warn("pixie: couldn't create the view counter:", err.message); }
+    }
+    $("preview").hidden = true;
+    setStatus("Shared.");
+    if (uploads) {
+      try { await uploads.sendText(`add ${key} ${secret ?? "-"} ${JSON.stringify(info)}`); await refreshUploads(); }
+      catch (err) { $("uploads-note").textContent = `Couldn't save it to your list: ${err.message}`; }
+    }
+  } catch (err) {
+    setStatus(`Couldn't share: ${err.message}`, true);
+    $("upload").disabled = false;
+  } finally {
+    $("cancel").disabled = false;
+  }
+}
+
+function showResult({ key, file = null, secret = null, preview = null }) {
+  const sealed = secret !== null;
+  for (const el of document.querySelectorAll(".public-only")) el.hidden = sealed;
+  for (const el of document.querySelectorAll(".sealed-only")) el.hidden = !sealed;
+  $("result-title").textContent = sealed ? "Shared, encrypted" : "Shared";
+  $("result-page-label").textContent = sealed ? "Secret link" : "Page";
+  $("result-page").value = sealed ? sealedUrl(key, secret) : pageUrl(key);
+  $("result-raw").value = sealed ? "" : pageUrl(key) + file;
+  $("result-key").value = key;
+  $("result-open").href = sealed ? `/v1/contract/web/${key}/#k=${secret}` : `/v1/contract/web/${key}/`;
+  $("result-img").src = sealed ? preview : `/v1/contract/web/${key}/${file}`;
+  $("result").hidden = false;
+}
+
+async function copy(text, button) {
+  try {
+    await navigator.clipboard.writeText(text);
+    const label = button.textContent;
+    button.textContent = "Copied";
+    setTimeout(() => { button.textContent = label; }, 1200);
+  } catch {
+    button.textContent = "Select and copy";
+  }
+}
+
+let keptAlive = false;
+
+/** "<key> <secret|-|locked> <info>" lines from the uploads delegate, newest first. */
+async function listUploads() {
+  return (await uploads.sendText("list")).map((line) => {
+    const [key, secret, ...rest] = line.split(" ");
+    let info = {};
+    try { info = JSON.parse(rest.join(" ")); } catch {}
+    return { key, secret, info, sealed: secret !== "-" };
+  }).filter((it) => PIXIE_KEY.test(it.key) && (it.sealed || /^image\.[a-z]+$/.test(it.info.f ?? "")))
+    .sort((a, b) => (b.info.t ?? 0) - (a.info.t ?? 0));
+}
+
+async function refreshUploads() {
+  if (!uploads) return;
+  const items = await listUploads();
+  const counters = []; // [element, key] for public images, filled in below
+
+  $("uploads").replaceChildren(...items.map(({ key, secret, info, sealed }) => {
+    const li = document.createElement("li");
+    const locked = sealed && secret === "locked";
+    let thumb;
+    if (sealed) {
+      // Encrypted: no thumbnail (that would mean fetching and decrypting every image).
+      thumb = document.createElement(locked ? "div" : "a");
+      thumb.className = "thumb tile";
+      if (!locked) thumb.href = `/v1/contract/web/${key}/#k=${secret}`;
+      const icon = document.createElement("b");
+      icon.textContent = "🔒";
+      const label = document.createElement("span");
+      label.textContent = locked ? "Encrypted · from another Pixie version" : "Encrypted";
+      thumb.append(icon, label);
+    } else {
+      thumb = document.createElement("a");
+      thumb.className = "thumb";
+      thumb.href = `/v1/contract/web/${key}/`;
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.alt = "";
+      img.src = `/v1/contract/web/${key}/${info.f}`;
+      img.onerror = () => { thumb.classList.add("tile"); thumb.textContent = "Not reachable right now"; };
+      thumb.append(img);
+    }
+    const row = document.createElement("div");
+    row.className = "info";
+    const text = document.createElement("span");
+    text.textContent = [info.w && info.h ? `${info.w}×${info.h}` : "", info.s ? pixieSize(info.s) : "",
+                        info.t ? new Date(info.t).toLocaleDateString() : ""].filter(Boolean).join(" · ");
+    const views = document.createElement("span");
+    const button = (label, onclick, title = "") => {
+      const b = document.createElement("button");
+      b.className = "small";
+      b.textContent = label;
+      b.title = title;
+      b.onclick = () => onclick(b);
+      return b;
+    };
+    row.append(text);
+    if (sealed && !locked) row.append(button("Secret link", (b) => copy(sealedUrl(key, secret), b), "Copy the link, key included"));
+    if (!sealed) {
+      views.hidden = true;
+      counters.push([views, key]);
+      row.append(views, button("Page", (b) => copy(pageUrl(key), b)), button("Raw", (b) => copy(pageUrl(key) + info.f, b)));
+    }
+    row.append(button("Forget", async () => { await uploads.sendText(`remove ${key}`); await refreshUploads(); },
+                      "Remove from this list. The image stays on Freenet."));
+    li.append(thumb, row);
+    return li;
+  }));
+  $("uploads-note").textContent = items.length
+    ? "Kept privately on your own node, including the keys of encrypted images. “Forget” only removes an image from this list."
+    : "Nothing yet. Images you share appear here, kept privately on your own node.";
+
+  // In the background, after anything already queued: view counts of recent
+  // public images, and (once) subscriptions so this node keeps hosting them.
+  (async () => {
+    for (const [el, key] of counters.slice(0, KEEP_ALIVE)) {
+      try {
+        const state = await client.contract("pixie_views", base58Decode(key)).get();
+        if (state) { el.textContent = viewsLabel(Math.floor((state.length - 8) / 8)); el.hidden = false; }
+      } catch {}
+    }
+    if (!keptAlive) {
+      keptAlive = true;
+      for (const { key } of items.slice(0, KEEP_ALIVE)) await client.contractAt(key).subscribe(() => {}).catch(() => {});
+    }
+  })();
+}
+
+// ---- wiring ----
+
+$("drop").onclick = () => $("file").click();
+$("drop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
+$("file").onchange = () => { choose($("file").files[0]); $("file").value = ""; };
+$("drop").ondragover = (e) => { e.preventDefault(); $("drop").classList.add("over"); };
+$("drop").ondragleave = () => $("drop").classList.remove("over");
+$("drop").ondrop = (e) => { e.preventDefault(); $("drop").classList.remove("over"); choose(e.dataTransfer.files[0]); };
+document.onpaste = (e) => {
+  const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+  if (file) { e.preventDefault(); choose(file); }
+};
+$("original").onchange = () => { if (lastFile && !$("preview").hidden) choose(lastFile); };
+$("encrypt").onchange = () => { $("upload").textContent = $("encrypt").checked ? "Encrypt and share" : "Share on Freenet"; };
+$("upload").onclick = share;
+$("cancel").onclick = () => { $("preview").hidden = true; prepared = null; setStatus(client ? "Ready." : ""); $("file").click(); };
+for (const b of document.querySelectorAll("button[data-copy]")) b.onclick = () => copy($(b.dataset.copy).value, b);
+
+(async () => {
+  try {
+    let lost = false;
+    client = await FreenetClient.connect({
+      onStatus: (s) => {
+        if (s === "closed") { lost = true; setStatus("Lost the connection to your node; reconnecting…", true); }
+        if (s === "open" && lost) { lost = false; setStatus("Reconnected."); }
+      },
+    });
+    $("upload").disabled = !prepared;
+    setStatus(prepared ? "Ready to share." : "Ready.");
+  } catch (err) {
+    setStatus(`Can't reach your Freenet node: ${err.message}`, true);
+    return;
+  }
+  try {
+    uploads = await client.delegate("uploads");
+    await refreshUploads();
+  } catch (err) {
+    uploads = null;
+    $("uploads-note").textContent = `Your upload list isn't available: ${err.message}`;
+  }
+})();
+</script>
+</body>
+</html>
