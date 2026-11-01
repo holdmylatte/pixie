@@ -45,12 +45,17 @@ comptime {
     freenet.exportContract(@This());
 }
 
+/// First bytes of `image.sealed` (format version 1).
 pub const magic = "PXSEALv1";
+/// Magic, nonce and key commitment: the clear, authenticated header.
 pub const header_len = magic.len + 12 + 32;
+/// AES-GCM tag length.
 pub const tag_len = 16;
 /// Largest padded plaintext: the image limit plus the most Padmé adds there.
 pub const max_plain = common.max_image + (256 << 10);
+/// Largest viewer page.
 pub const max_page = common.max_page;
+/// Largest state accepted (checked before hashing).
 pub const max_state = max_plain + header_len + tag_len + max_page + (64 << 10);
 /// The sealed image's file name in the archive.
 pub const sealed_file = "image.sealed";
@@ -67,7 +72,8 @@ pub fn padme(len: u64) u64 {
     return (len + mask) & ~mask;
 }
 
-pub const Header = struct {
+/// The parts of `image.sealed`.
+pub const Parts = struct {
     nonce: [12]u8,
     commit: [32]u8,
     /// Ciphertext followed by the 16-byte tag.
@@ -75,7 +81,7 @@ pub const Header = struct {
 };
 
 /// Splits and checks a sealed image (`image.sealed`), without decrypting it.
-pub fn parseSealed(blob: []const u8) error{InvalidImage}!Header {
+pub fn parseSealed(blob: []const u8) error{InvalidImage}!Parts {
     if (blob.len < header_len + tag_len + min_plain) return error.InvalidImage;
     if (!std.mem.startsWith(u8, blob, magic)) return error.InvalidImage;
     const plain_len = blob.len - header_len - tag_len;
@@ -87,6 +93,8 @@ pub fn parseSealed(blob: []const u8) error{InvalidImage}!Header {
     };
 }
 
+/// Valid only for the hashed state, with empty metadata, the pinned viewer and a
+/// well-formed `image.sealed` (padded length, within the limit).
 pub fn validateState(c: *freenet.Contract, state: []const u8, related: freenet.RelatedContracts) !freenet.ValidateResult {
     if (state.len > max_state) return .invalid;
     switch (try freenet.WebContainer.validateState(c, state, related)) {
@@ -99,7 +107,6 @@ pub fn validateState(c: *freenet.Contract, state: []const u8, related: freenet.R
         error.InvalidArchive => return .invalid,
         error.OutOfMemory => return error.OutOfMemory,
     };
-    if (!archive.isStoredXz(layout.archive)) return .invalid; // the viewer reads it without an LZMA decoder
     if (files.len != 2) return .invalid;
     const page = archive.find(files, "index.html") orelse return .invalid;
     const blob = archive.find(files, sealed_file) orelse return .invalid;
@@ -110,14 +117,17 @@ pub fn validateState(c: *freenet.Contract, state: []const u8, related: freenet.R
 
 // Immutable and content-addressed: sync exactly like the web container.
 
+/// Accepts only the hashed state itself.
 pub fn updateState(c: *freenet.Contract, state: []const u8, updates: *freenet.Updates) !freenet.UpdateResult {
     return freenet.WebContainer.updateState(c, state, updates);
 }
 
+/// The state's hash.
 pub fn summarizeState(c: *freenet.Contract, state: []const u8) ![]const u8 {
     return freenet.WebContainer.summarizeState(c, state);
 }
 
+/// Nothing for an in-sync peer, otherwise the whole state.
 pub fn getStateDelta(c: *freenet.Contract, state: []const u8, summary: []const u8) ![]const u8 {
     return freenet.WebContainer.getStateDelta(c, state, summary);
 }
@@ -127,8 +137,10 @@ pub fn getStateDelta(c: *freenet.Contract, state: []const u8, summary: []const u
 const Hkdf = std.crypto.kdf.hkdf.HkdfSha256;
 const Aes = std.crypto.aead.aes_gcm.Aes256Gcm;
 
+/// The AES-256-GCM key and the key commitment derived from a secret.
 pub const Keys = struct { enc: [32]u8, commit: [32]u8 };
 
+/// HKDF-SHA256 (empty salt) of the link's secret.
 pub fn deriveKeys(secret: [32]u8) Keys {
     const prk = Hkdf.extract("", &secret);
     var keys: Keys = undefined;
@@ -157,6 +169,7 @@ pub fn seal(gpa: std.mem.Allocator, secret: [32]u8, nonce: [12]u8, inner_json: [
     return out;
 }
 
+/// A decrypted image: its inner JSON and the image file's bytes.
 pub const Opened = struct { inner_json: []const u8, image: []const u8 };
 
 /// Decrypts an `image.sealed` made by `seal`. Fails with `error.WrongSecret` if the
@@ -216,10 +229,10 @@ fn hex(gpa: std.mem.Allocator, bytes: []const u8) ![]const u8 {
 }
 
 const viewer = pinned.page;
-const File = freenet.webapp.File;
+const File = archive.File;
 
 fn sealedState(gpa: std.mem.Allocator, metadata: []const u8, files: []const File) ![]u8 {
-    return freenet.webapp.buildState(gpa, metadata, try freenet.webapp.xzStore(gpa, try freenet.webapp.tar(gpa, files)));
+    return freenet.webapp.buildState(gpa, metadata, try archive.pack(gpa, files));
 }
 
 /// The pinned viewer plus `blob` as image.sealed: what a valid encrypted image holds.
@@ -332,5 +345,6 @@ test "an encrypted image can never change" {
     const s = try sealedState(a, "", &goodFiles(try seal(a, vec_secret, vec_nonce, vec_inner, vec_image)));
     const p = freenet.types.blake3(&.{s});
     try testing.expectEqualSlices(u8, s, (try t.update(@This(), &p, s, &.{.{ .state = s }})).ok.new_state);
-    try testing.expectEqualStrings("state does not match the contract's hash", (try t.update(@This(), &p, s, &.{.{ .state = "other" }})).err.invalid_update_with_info);
+    const replaced = try t.update(@This(), &p, s, &.{.{ .state = "other" }});
+    try testing.expectEqualStrings("state does not match the contract's hash", replaced.err.invalid_update_with_info);
 }

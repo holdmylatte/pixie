@@ -7,7 +7,8 @@
 //!     [u64 BE metadata length][metadata: JSON][u64 BE archive length][archive: tar.xz]
 //!
 //!     metadata  {"pixie":1,"file":"image.webp","mime":"image/webp","width":W,"height":H,"size":N}
-//!     archive   exactly two files: index.html (the viewer) and `file` (N bytes)
+//!     archive   exactly two files: index.html (the viewer) and `file` (N bytes),
+//!               in the strict stored-xz/ustar form archive.zig accepts
 //!
 //! Like the library's web container it is content-addressed: parameters =
 //! BLAKE3(state), so an image can never be changed or replaced. On top of
@@ -32,9 +33,11 @@ comptime {
     freenet.exportContract(@This());
 }
 
+/// Largest image file (see common.zig).
 pub const max_image = common.max_image;
+/// Largest viewer page (see common.zig).
 pub const max_page = common.max_page;
-/// Largest metadata JSON.
+/// Largest metadata JSON. (The node's gateway refuses web-app metadata over 1 kB.)
 pub const max_metadata = 1024;
 /// Largest state: image + page + room for tar/xz framing and metadata.
 pub const max_state = max_image + max_page + (64 << 10);
@@ -51,6 +54,7 @@ pub const Metadata = struct {
     size: u64,
 };
 
+/// A parsed public image.
 pub const Image = struct {
     metadata: Metadata,
     /// `index.html`
@@ -59,6 +63,7 @@ pub const Image = struct {
     image: []const u8,
 };
 
+/// `InvalidImage` for anything malformed.
 pub const Error = error{ InvalidImage, OutOfMemory };
 
 fn invalidUnlessOom(err: anyerror) Error {
@@ -92,6 +97,7 @@ pub fn parse(gpa: std.mem.Allocator, state: []const u8) Error!Image {
     return .{ .metadata = meta, .page = page.data, .image = image.data };
 }
 
+/// Valid only for the state the parameters hash to, and only if `parse` accepts it.
 pub fn validateState(c: *freenet.Contract, state: []const u8, related: freenet.RelatedContracts) !freenet.ValidateResult {
     if (state.len > max_state) return .invalid; // before hashing megabytes
     switch (try freenet.WebContainer.validateState(c, state, related)) {
@@ -109,14 +115,17 @@ pub fn validateState(c: *freenet.Contract, state: []const u8, related: freenet.R
 // content-addressed web container: only the one hashed state is accepted,
 // the summary is the hash, and a delta is empty or the whole state.
 
+/// Accepts only the hashed state itself (see `WebContainer.updateState`).
 pub fn updateState(c: *freenet.Contract, state: []const u8, updates: *freenet.Updates) !freenet.UpdateResult {
     return freenet.WebContainer.updateState(c, state, updates);
 }
 
+/// The state's hash.
 pub fn summarizeState(c: *freenet.Contract, state: []const u8) ![]const u8 {
     return freenet.WebContainer.summarizeState(c, state);
 }
 
+/// Nothing for an in-sync peer, otherwise the whole state.
 pub fn getStateDelta(c: *freenet.Contract, state: []const u8, summary: []const u8) ![]const u8 {
     return freenet.WebContainer.getStateDelta(c, state, summary);
 }
@@ -142,9 +151,8 @@ fn metaJson(gpa: std.mem.Allocator, file: []const u8, mime: []const u8, size: us
     return gpa.print("{{\"pixie\":1,\"file\":\"{s}\",\"mime\":\"{s}\",\"width\":2,\"height\":3,\"size\":{d}}}", .{ file, mime, size });
 }
 
-fn makeState(gpa: std.mem.Allocator, metadata: []const u8, files: []const freenet.webapp.File) ![]u8 {
-    const packed_files = try freenet.webapp.xzStore(gpa, try freenet.webapp.tar(gpa, files));
-    return freenet.webapp.buildState(gpa, metadata, packed_files);
+fn makeState(gpa: std.mem.Allocator, metadata: []const u8, files: []const archive.File) ![]u8 {
+    return freenet.webapp.buildState(gpa, metadata, try archive.pack(gpa, files));
 }
 
 /// A valid image state with the given parts.
@@ -188,7 +196,7 @@ test "metadata must describe the image exactly" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const files: []const freenet.webapp.File = &.{
+    const files: []const archive.File = &.{
         .{ .name = "index.html", .data = viewer },
         .{ .name = "image.webp", .data = fake_webp },
     };
@@ -214,9 +222,9 @@ test "the archive holds exactly the page and the image" {
     defer arena.deinit();
     const a = arena.allocator();
     const m = try metaJson(a, "image.webp", "image/webp", fake_webp.len);
-    const page_file: freenet.webapp.File = .{ .name = "index.html", .data = viewer };
-    const image_file: freenet.webapp.File = .{ .name = "image.webp", .data = fake_webp };
-    const bad = [_][]const freenet.webapp.File{
+    const page_file: archive.File = .{ .name = "index.html", .data = viewer };
+    const image_file: archive.File = .{ .name = "image.webp", .data = fake_webp };
+    const bad = [_][]const archive.File{
         &.{image_file}, // no page
         &.{page_file}, // no image
         &.{ page_file, image_file, .{ .name = "extra.js", .data = "alert(1)" } },
@@ -243,6 +251,27 @@ test "garbage and oversized states are invalid" {
     @memset(big, 0);
     @memcpy(big[0..fake_webp.len], fake_webp);
     try expectValidity(.invalid, try imageState(a, "image.webp", "image/webp", big));
+    // a viewer page over max_page
+    const long_page = try a.alloc(u8, max_page + 1);
+    @memset(long_page, 'x');
+    try expectValidity(.invalid, try makeState(a, try metaJson(a, "image.webp", "image/webp", fake_webp.len), &.{
+        .{ .name = "index.html", .data = long_page },
+        .{ .name = "image.webp", .data = fake_webp },
+    }));
+    // metadata over max_metadata (valid JSON, padded with spaces)
+    const long_meta = try a.alloc(u8, max_metadata + 1);
+    @memset(long_meta, ' ');
+    const meta_json = try metaJson(a, "image.webp", "image/webp", fake_webp.len);
+    @memcpy(long_meta[0..meta_json.len], meta_json);
+    try expectValidity(.invalid, try makeState(a, long_meta, &.{
+        .{ .name = "index.html", .data = viewer },
+        .{ .name = "image.webp", .data = fake_webp },
+    }));
+    // the same metadata at exactly max_metadata is fine
+    try expectValidity(.valid, try makeState(a, long_meta[0..max_metadata], &.{
+        .{ .name = "index.html", .data = viewer },
+        .{ .name = "image.webp", .data = fake_webp },
+    }));
 }
 
 test "an image can never change" {
@@ -253,7 +282,8 @@ test "an image can never change" {
     const other = try imageState(a, "image.png", "image/png", fake_png);
     const p = freenet.types.blake3(&.{s});
     try testing.expectEqualSlices(u8, s, (try t.update(@This(), &p, s, &.{.{ .state = s }})).ok.new_state);
-    try testing.expectEqualStrings("state does not match the contract's hash", (try t.update(@This(), &p, s, &.{.{ .state = other }})).err.invalid_update_with_info);
+    const replaced = try t.update(@This(), &p, s, &.{.{ .state = other }});
+    try testing.expectEqualStrings("state does not match the contract's hash", replaced.err.invalid_update_with_info);
 }
 
 test "sync: in-sync peers exchange nothing" {

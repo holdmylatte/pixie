@@ -1,26 +1,31 @@
-//! uploads: the list of images you shared, kept privately on your own node.
+//! uploads: each Pixie build's private list of the images it shared, kept on
+//! the user's own node.
 //!
 //! The page can't use localStorage (it runs in a sandboxed iframe), so the
-//! list lives in this delegate's secrets:
+//! list lives in this delegate's secrets, namespaced by the web app asking:
 //!
-//!     "up:<image key>"  ->  info (a short JSON string chosen by the page)
-//!     "sk:<image key>"  ->  origin (32 bytes) ++ secret (43 chars, base64url)   encrypted images only
+//!     "<origin>:up:<image key>"  ->  info (a short JSON string chosen by the page)
+//!     "<origin>:sk:<image key>"  ->  the secret (43 chars, base64url)   encrypted images only
+//!
+//! `<origin>` is the hex contract id of the web app that sent the request, as
+//! attested by the node. Any app that knows this delegate's key can message it
+//! (its code is embedded in Pixie's page, so the key is public), including a page
+//! inside someone's public image. So every request works only on the caller's
+//! own entries: another app can't read, overwrite or delete Pixie's list. Only
+//! web apps may use it at all.
+//!
+//! A new Pixie build is a new web app with a new, empty list; the page has
+//! "Export list" and "Import list" to carry entries over.
 //!
 //! Requests (text):
 //!
 //!     add <key> <secret|-> <info>   -> "ok"
-//!     list                          -> one reply per image: "<key> <secret|-|locked> <info>"
+//!     list                          -> one reply per image: "<key> <secret|-> <info>"
 //!     remove <key>                  -> "ok" or "not found"   (forgets it here only;
 //!                                                             the image stays on Freenet)
 //!
-//! An encrypted image's secret is its decryption key. Any app that knows this
-//! delegate's key could message it, so a secret is bound to the origin that
-//! stored it: the web app (contract id, attested by the node) that sent `add`.
-//! `list` hands the secret back only to that same app; others see "locked".
-//! A new Pixie build is a new web app, so it sees older secrets as locked.
-//!
 //! Secrets belong to the delegate's code hash: a rebuilt delegate can't see
-//! the old one's list. Keep this file stable.
+//! the old one's lists. Keep this file stable.
 
 const std = @import("std");
 const freenet = @import("freenet");
@@ -29,31 +34,34 @@ comptime {
     freenet.exportDelegate(@This());
 }
 
-const info_prefix = "up:";
-const secret_prefix = "sk:";
 /// Longest info string accepted.
 pub const max_info = 512;
 /// Length of a base64url-encoded 32-byte secret, without padding.
 pub const secret_len = 43;
 
+/// Handles one request from a web app (see the top of this file).
 pub fn handle(d: *freenet.Delegate, msg: freenet.Inbound) !void {
     const app = switch (msg) {
         .application => |a| a,
         .unsupported => return, // lifecycle events etc.
     };
+    const origin = switch (d.origin) {
+        .web_app => |id| id,
+        else => return d.fail("only a web app can use this list"),
+    };
+    const ns = try d.allocator.print("{s}:", .{&std.fmt.bytesToHex(origin, .lower)});
     const payload = app.payload;
     const secrets = d.secrets();
 
     if (std.mem.eql(u8, payload, "list")) {
+        const info_prefix = try entryName(d.allocator, ns, "up:", "");
         for (try secrets.list(info_prefix)) |name| {
             if (!std.mem.startsWith(u8, name, info_prefix)) continue;
             const key = name[info_prefix.len..];
+            if (!isKey(key)) continue;
             const info = (try secrets.get(name)) orelse continue;
-            const stored = try secrets.get(try std.mem.concat(d.allocator, u8, &.{ secret_prefix, key }));
-            const secret: []const u8 = if (stored) |s|
-                (if (s.len == 32 + secret_len and isOrigin(d.origin, s[0..32])) s[32..] else "locked")
-            else
-                "-";
+            const stored = try secrets.get(try entryName(d.allocator, ns, "sk:", key));
+            const secret: []const u8 = if (stored) |s| (if (isSecret(s)) s else "-") else "-";
             try d.replyFmt("{s} {s} {s}", .{ key, secret, info });
         }
         return;
@@ -66,37 +74,31 @@ pub fn handle(d: *freenet.Delegate, msg: freenet.Inbound) !void {
         const info = fields.rest();
         if (!isKey(key)) return d.fail("not a contract key");
         if (info.len == 0 or info.len > max_info) return d.fail("info must be 1 to 512 bytes");
-        const secret_name = try std.mem.concat(d.allocator, u8, &.{ secret_prefix, key });
+        const secret_name = try entryName(d.allocator, ns, "sk:", key);
         if (std.mem.eql(u8, secret, "-")) {
             _ = secrets.remove(secret_name);
         } else {
             if (!isSecret(secret)) return d.fail("not a secret");
-            const origin = switch (d.origin) {
-                .web_app => |id| id,
-                else => return d.fail("only a web app can store secrets"),
-            };
-            try secrets.set(secret_name, try std.mem.concat(d.allocator, u8, &.{ &origin, secret }));
+            try secrets.set(secret_name, secret);
         }
-        try secrets.set(try std.mem.concat(d.allocator, u8, &.{ info_prefix, key }), info);
+        try secrets.set(try entryName(d.allocator, ns, "up:", key), info);
         return d.reply("ok");
     }
 
     if (std.mem.startsWith(u8, payload, "remove ")) {
         const key = payload["remove ".len..];
         if (!isKey(key)) return d.fail("not a contract key");
-        const removed = secrets.remove(try std.mem.concat(d.allocator, u8, &.{ info_prefix, key }));
-        _ = secrets.remove(try std.mem.concat(d.allocator, u8, &.{ secret_prefix, key }));
+        const removed = secrets.remove(try entryName(d.allocator, ns, "up:", key));
+        _ = secrets.remove(try entryName(d.allocator, ns, "sk:", key));
         return d.reply(if (removed) "ok" else "not found");
     }
 
     return d.fail("unknown request");
 }
 
-fn isOrigin(origin: freenet.Origin, id: *const [32]u8) bool {
-    return switch (origin) {
-        .web_app => |own| std.mem.eql(u8, &own, id),
-        else => false,
-    };
+/// "<origin>:<kind><key>", e.g. "ab12…:up:4sh7…".
+fn entryName(gpa: std.mem.Allocator, ns: []const u8, kind: []const u8, key: []const u8) ![]const u8 {
+    return std.mem.concat(gpa, u8, &.{ ns, kind, key });
 }
 
 /// A base58 contract key as Freenet prints it (32 bytes -> 32..44 chars).
@@ -127,8 +129,11 @@ const testing = std.testing;
 const key_a = "4sh72F4UHCnYvD3XWZWe5MN5aG5d6Kq7UyJxzAkYRpDN";
 const key_b = "9AfwQa1KLqNu8gTjqkFXgHjKq5FrhRrD2nNyZ9VmCEw";
 const secret_a = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"; // bytes 0..31
-const pixie: t.SendOptions = .{ .origin = .{ .web_app = @splat(7) } };
+const pixie_id: [32]u8 = @splat(7);
+const pixie: t.SendOptions = .{ .origin = .{ .web_app = pixie_id } };
 const other_app: t.SendOptions = .{ .origin = .{ .web_app = @splat(9) } };
+/// The secret-name prefix of `pixie`'s entries: hex(pixie_id) ++ ":".
+const pixie_ns = "0707070707070707070707070707070707070707070707070707070707070707:";
 
 fn sorted(lines: []const []const u8) []const []const u8 {
     const copy = freenet.abi.allocator.dupe([]const u8, lines) catch unreachable;
@@ -140,39 +145,47 @@ fn sorted(lines: []const []const u8) []const []const u8 {
     return copy;
 }
 
-test "public images: add, list, remove" {
+fn failure(payload: []const u8, opts: t.SendOptions) ![]const u8 {
+    return (try t.send(@This(), .{ .application = .{ .payload = payload } }, opts)).err;
+}
+
+test "add, list, remove" {
     t.reset();
     try testing.expectEqualStrings("ok", (try t.ask(@This(), "add " ++ key_a ++ " - {\"t\":1}", pixie))[0]);
-    try testing.expectEqualStrings("ok", (try t.ask(@This(), "add " ++ key_b ++ " - {\"t\":2, \"note\":\"with spaces\"}", pixie))[0]);
-    try testing.expectEqualStrings("{\"t\":1}", t.secret("up:" ++ key_a).?);
+    const add_b = "add " ++ key_b ++ " " ++ secret_a ++ " {\"t\":2, \"note\":\"with spaces\"}";
+    try testing.expectEqualStrings("ok", (try t.ask(@This(), add_b, pixie))[0]);
+    try testing.expectEqualStrings("{\"t\":1}", t.secret(pixie_ns ++ "up:" ++ key_a).?);
+    try testing.expectEqualStrings(secret_a, t.secret(pixie_ns ++ "sk:" ++ key_b).?);
 
     const listed = sorted(try t.ask(@This(), "list", pixie));
     try testing.expectEqual(@as(usize, 2), listed.len);
     try testing.expectEqualStrings(key_a ++ " - {\"t\":1}", listed[0]);
-    try testing.expectEqualStrings(key_b ++ " - {\"t\":2, \"note\":\"with spaces\"}", listed[1]);
+    try testing.expectEqualStrings(key_b ++ " " ++ secret_a ++ " {\"t\":2, \"note\":\"with spaces\"}", listed[1]);
 
-    try testing.expectEqualStrings("ok", (try t.ask(@This(), "remove " ++ key_a, pixie))[0]);
-    try testing.expectEqualStrings("not found", (try t.ask(@This(), "remove " ++ key_a, pixie))[0]);
+    try testing.expectEqualStrings("ok", (try t.ask(@This(), "remove " ++ key_b, pixie))[0]);
+    try testing.expect(t.secret(pixie_ns ++ "sk:" ++ key_b) == null); // the secret goes too
+    try testing.expectEqualStrings("not found", (try t.ask(@This(), "remove " ++ key_b, pixie))[0]);
     try testing.expectEqual(@as(usize, 1), (try t.ask(@This(), "list", pixie)).len);
 }
 
-test "encrypted images: the secret goes back only to the app that stored it" {
+test "another app can't read, overwrite or delete Pixie's entries" {
     t.reset();
-    _ = try t.ask(@This(), "add " ++ key_a ++ " " ++ secret_a ++ " {\"t\":1,\"e\":1}", pixie);
-    try testing.expectEqualStrings(key_a ++ " " ++ secret_a ++ " {\"t\":1,\"e\":1}", (try t.ask(@This(), "list", pixie))[0]);
-    try testing.expectEqualStrings(key_a ++ " locked {\"t\":1,\"e\":1}", (try t.ask(@This(), "list", other_app))[0]);
-    try testing.expectEqualStrings(key_a ++ " locked {\"t\":1,\"e\":1}", (try t.ask(@This(), "list", .{ .origin = .none }))[0]);
+    _ = try t.ask(@This(), "add " ++ key_a ++ " " ++ secret_a ++ " {\"t\":1}", pixie);
 
-    // removing forgets the secret too
-    _ = try t.ask(@This(), "remove " ++ key_a, pixie);
-    try testing.expect(t.secret("sk:" ++ key_a) == null);
+    try testing.expectEqual(@as(usize, 0), (try t.ask(@This(), "list", other_app)).len);
+    try testing.expectEqualStrings("not found", (try t.ask(@This(), "remove " ++ key_a, other_app))[0]);
+    _ = try t.ask(@This(), "add " ++ key_a ++ " - {\"t\":666}", other_app); // goes into its own list
+
+    const listed = try t.ask(@This(), "list", pixie);
+    try testing.expectEqual(@as(usize, 1), listed.len);
+    try testing.expectEqualStrings(key_a ++ " " ++ secret_a ++ " {\"t\":1}", listed[0]);
+    try testing.expectEqualStrings(key_a ++ " - {\"t\":666}", (try t.ask(@This(), "list", other_app))[0]);
 }
 
-test "only a web app can store a secret" {
+test "only web apps can use the list" {
     t.reset();
-    const res = try t.send(@This(), .{ .application = .{ .payload = "add " ++ key_a ++ " " ++ secret_a ++ " {}" } }, .{ .origin = .none });
-    try testing.expectEqualStrings("only a web app can store secrets", res.err);
-    try testing.expect(t.secret("up:" ++ key_a) == null);
+    try testing.expectEqualStrings("only a web app can use this list", try failure("list", .{ .origin = .none }));
+    try testing.expectEqualStrings("only a web app can use this list", try failure("add " ++ key_a ++ " - {}", .{ .origin = .none }));
 }
 
 test "adding again replaces the entry" {
@@ -188,6 +201,7 @@ test "empty list, and other secrets are ignored" {
     t.reset();
     try testing.expectEqual(@as(usize, 0), (try t.ask(@This(), "list", pixie)).len);
     try t.putSecret("something-else", "x");
+    try t.putSecret(pixie_ns ++ "up:not-a-key", "x");
     try testing.expectEqual(@as(usize, 0), (try t.ask(@This(), "list", pixie)).len);
 }
 
@@ -201,13 +215,14 @@ test "bad requests fail with a message" {
         .{ .payload = "add " ++ key_a ++ " short {}", .err = "not a secret" },
         .{ .payload = "remove 0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl", .err = "not a contract key" },
     };
-    for (cases) |case| {
-        const res = try t.send(@This(), .{ .application = .{ .payload = case.payload } }, pixie);
-        try testing.expectEqualStrings(case.err, res.err);
-    }
-    const long_info: [max_info + 1]u8 = @splat('x');
-    const long_res = try t.send(@This(), .{ .application = .{ .payload = "add " ++ key_a ++ " - " ++ long_info } }, pixie);
-    try testing.expectEqualStrings("info must be 1 to 512 bytes", long_res.err);
+    for (cases) |case| try testing.expectEqualStrings(case.err, try failure(case.payload, pixie));
+    const long_info = &@as([max_info + 1]u8, @splat('x'));
+    try testing.expectEqualStrings("info must be 1 to 512 bytes", try failure("add " ++ key_a ++ " - " ++ long_info, pixie));
+}
+
+test "the test namespace is hex(origin) and a colon" {
+    const want = comptime std.fmt.bytesToHex(pixie_id, .lower) ++ ":".*;
+    try testing.expectEqualStrings(pixie_ns, &want);
 }
 
 test "keys and secrets" {

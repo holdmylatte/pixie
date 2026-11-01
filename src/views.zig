@@ -13,7 +13,9 @@
 //! under 80 KB.
 //!
 //! Anyone can add tokens, so a count can be inflated; it's a casual counter,
-//! like every open counter on a permissionless network.
+//! like every open counter on a permissionless network. Since the lowest
+//! tokens win, adding the tokens 0..9999 freezes a counter at "10,000+":
+//! later (random) views are all higher and get dropped.
 
 const std = @import("std");
 const freenet = @import("freenet");
@@ -22,7 +24,9 @@ comptime {
     freenet.exportContract(@This());
 }
 
+/// First bytes of a counter's state.
 pub const magic = "PXVIEWS1";
+/// Most tokens a counter keeps (pages show "10,000+" from there).
 pub const max_tokens = 10_000;
 
 /// The state of a counter with no views yet (what the uploader creates).
@@ -61,6 +65,8 @@ fn serialize(gpa: std.mem.Allocator, tokens: []u64) ![]u8 {
     return out;
 }
 
+/// Valid for a canonical state (sorted, unique, capped) of a counter whose
+/// parameters are a 32-byte image id.
 pub fn validateState(c: *freenet.Contract, state: []const u8, _: freenet.RelatedContracts) !freenet.ValidateResult {
     if (c.parameters.len != 32) return .invalid;
     var tokens: std.ArrayList(u64) = .empty;
@@ -71,6 +77,7 @@ pub fn validateState(c: *freenet.Contract, state: []const u8, _: freenet.Related
     return .valid;
 }
 
+/// Set union of the state and every update, capped at the lowest `max_tokens`.
 pub fn updateState(c: *freenet.Contract, state: []const u8, updates: *freenet.Updates) !freenet.UpdateResult {
     var tokens: std.ArrayList(u64) = .empty;
     try readState(c.allocator, &tokens, state);
@@ -86,6 +93,7 @@ pub fn updateState(c: *freenet.Contract, state: []const u8, updates: *freenet.Up
     return .{ .new_state = try serialize(c.allocator, tokens.items) };
 }
 
+/// The state's hash.
 pub fn summarizeState(c: *freenet.Contract, state: []const u8) ![]const u8 {
     return c.allocator.dupe(u8, &freenet.types.blake3(&.{state}));
 }
@@ -115,15 +123,16 @@ fn token(v: u64) [8]u8 {
     return b;
 }
 
-// comptime-known tokens, so tests can concatenate them with `++`
-const tk1 = token(1);
-const tk3 = token(3);
-const tk4 = token(4);
-const tk5 = token(5);
-const tk6 = token(6);
-const tk7 = token(7);
-const tk8 = token(8);
-const tk9 = token(9);
+// comptime-known tokens as pointers (like string literals), so `++` with
+// them gives a string pointer that coerces to `[]const u8`
+const tk1 = &token(1);
+const tk3 = &token(3);
+const tk4 = &token(4);
+const tk5 = &token(5);
+const tk6 = &token(6);
+const tk7 = &token(7);
+const tk8 = &token(8);
+const tk9 = &token(9);
 
 test "validate: canonical states only, parameters are an id" {
     try testing.expectEqual(freenet.ValidateResult.valid, (try t.validate(@This(), &image_id, empty, .{})).ok);
@@ -136,8 +145,8 @@ test "validate: canonical states only, parameters are an id" {
 }
 
 test "a view adds one token; repeats and reorderings don't matter" {
-    const d1: freenet.Update = .{ .delta = &tk7 };
-    const d2: freenet.Update = .{ .delta = &(tk3 ++ tk9) };
+    const d1: freenet.Update = .{ .delta = tk7 };
+    const d2: freenet.Update = .{ .delta = tk3 ++ tk9 };
     const d3: freenet.Update = .{ .state = empty ++ tk1 ++ tk3 };
     const orders = [_][]const freenet.Update{
         &.{ d1, d2, d3 }, &.{ d3, d2, d1 }, &.{ d2, d1, d3 }, &.{ d1, d1, d3, d2, d2 },
@@ -153,17 +162,30 @@ test "the cap keeps the lowest tokens, in any order" {
     const gpa = freenet.abi.allocator;
     const many = try gpa.alloc(u8, 8 * (max_tokens + 5));
     for (0..max_tokens + 5) |i| @memcpy(many[8 * i ..][0..8], &token(1000 + i));
-    const low: freenet.Update = .{ .delta = &tk1 };
-    const a = (try t.update(@This(), &image_id, empty, &.{ .{ .delta = many[0 .. 8 * max_tokens] }, .{ .delta = many[8 * max_tokens ..] }, low })).ok.new_state;
-    const b = (try t.update(@This(), &image_id, empty, &.{ low, .{ .delta = many[8 * 5 ..] }, .{ .delta = many[0 .. 8 * 5] } })).ok.new_state;
+    const low: freenet.Update = .{ .delta = tk1 };
+    const a = (try t.update(@This(), &image_id, empty, &.{
+        .{ .delta = many[0 .. 8 * max_tokens] },
+        .{ .delta = many[8 * max_tokens ..] },
+        low,
+    })).ok.new_state;
+    const b = (try t.update(@This(), &image_id, empty, &.{
+        low,
+        .{ .delta = many[8 * 5 ..] },
+        .{ .delta = many[0 .. 8 * 5] },
+    })).ok.new_state;
     try testing.expectEqualSlices(u8, a, b);
     try testing.expectEqual(@as(usize, max_tokens), count(a));
-    try testing.expectEqualSlices(u8, &tk1, a[magic.len..][0..8]);
+    try testing.expectEqualSlices(u8, tk1, a[magic.len..][0..8]);
 }
 
 test "bad deltas are rejected" {
     const res = try t.update(@This(), &image_id, empty, &.{.{ .delta = "odd" }});
     try testing.expectEqual(freenet.contract.ContractError.invalid_delta, res.err);
+    // more tokens than a counter can hold, in one delta
+    const too_many = try freenet.abi.allocator.alloc(u8, 8 * (max_tokens + 1));
+    @memset(too_many, 1);
+    const res_many = try t.update(@This(), &image_id, empty, &.{.{ .delta = too_many }});
+    try testing.expectEqual(freenet.contract.ContractError.invalid_delta, res_many.err);
 }
 
 test "sync: in-sync peers get nothing, others get every token" {

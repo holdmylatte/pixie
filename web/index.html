@@ -83,6 +83,10 @@
     #uploads .act.done { border-color: transparent; background: color-mix(in srgb, var(--logo) 28%, transparent); }
     #uploads .tile svg { color: var(--logo-soft); }
   }
+  .list-tools { display: flex; gap: .5rem; margin: -.25rem 0 .9rem; }
+  #transfer { display: grid; gap: .75rem; margin-bottom: .9rem; }
+  #transfer textarea { width: 100%; font: .75rem/1.4 ui-monospace, monospace; padding: .5rem; border: 1px solid var(--line);
+                       border-radius: .5rem; background: var(--soft); color: inherit; resize: vertical; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -127,6 +131,7 @@
       Images can't be deleted or changed.</p>
     <p class="hint warn sealed-only">Anyone who gets this link can see the image, and it can't be deleted or revoked.
       Share it only with people you trust. It's also saved under “Your uploads”, on your own node.</p>
+    <p class="hint warn" id="result-unsaved" hidden></p>
     <div class="row"><a id="result-open" href="">Open the page</a></div>
   </section>
 
@@ -134,6 +139,19 @@
 
   <section>
     <h2>Your uploads</h2>
+    <div class="list-tools" id="list-tools" hidden>
+      <button id="export" class="small">Export list</button>
+      <button id="import" class="small">Import list</button>
+    </div>
+    <div id="transfer" class="card" hidden>
+      <p class="hint" id="transfer-hint"></p>
+      <textarea id="transfer-text" rows="6" spellcheck="false" autocomplete="off"></textarea>
+      <div class="row">
+        <button id="transfer-copy" class="small">Copy</button>
+        <button id="transfer-go" class="small primary">Import</button>
+        <button id="transfer-close" class="small">Close</button>
+      </div>
+    </div>
     <ul id="uploads"></ul>
     <p id="uploads-note" class="hint">Kept privately on your own node.</p>
   </section>
@@ -146,7 +164,8 @@
 
 // ---- packing: builds image states (keep in sync with src/image.zig and src/sealed.zig) ----
 
-const PIXIE_MAX_IMAGE = 4 * 1024 * 1024; // max_image in src/image.zig
+const PIXIE_MAX_IMAGE = 4 * 1024 * 1024; // max_image in src/common.zig
+const PIXIE_MAX_PAGE = 128 * 1024;       // max_page in src/common.zig
 const PIXIE_FORMATS = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/avif": "avif" };
 const PIXIE_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
@@ -267,7 +286,7 @@ function pixieSize(n) {
 /** Fills {{name}} placeholders in a viewer template. */
 function pixieFill(template, vars) {
   return template.replace(/\{\{(\w+)\}\}/g, (_, name) => {
-    if (!(name in vars)) throw new Error(`viewer template: no value for ${name}`);
+    if (!Object.hasOwn(vars, name)) throw new Error(`viewer template: no value for ${name}`);
     return String(vars[name]);
   });
 }
@@ -287,8 +306,10 @@ function pixiePack({ bytes, mime, width, height, viewer, viewsCode = "", uploade
     back: PIXIE_KEY.test(uploader) ? `<p class="meta"><a href="/v1/contract/web/${uploader}/">Share your own images with Pixie</a></p>` : "",
   });
   const enc = new TextEncoder();
+  const pageBytes = enc.encode(page);
+  if (pageBytes.length > PIXIE_MAX_PAGE) throw new Error("the viewer page is too large");
   const archive = pixieXzStore(pixieTar([
-    { name: "index.html", data: enc.encode(page) },
+    { name: "index.html", data: pageBytes },
     { name: meta.file, data: bytes },
   ]));
   return { state: pixieState(enc.encode(JSON.stringify(meta)), archive), meta };
@@ -369,6 +390,9 @@ const TARGET = 1024 * 1024;  // aim for about 1 MB
 const STEPS = [[2048, 0.82], [2048, 0.7], [1600, 0.7], [1280, 0.6], [1024, 0.5]]; // [longest side, quality]
 const KEEP_ALIVE = 10;       // re-subscribe to this many recent uploads while the page is open
 const MAX_VIEWS = 10000;     // max_tokens in src/views.zig
+const MAX_SIDE = 16384;      // max_side in src/image.zig
+const MAX_INFO = 512;        // max_info in src/uploads.zig
+const PIXIE_SECRET = /^[A-Za-z0-9_-]{43}$/;
 const VIEWS_EMPTY = new TextEncoder().encode("PXVIEWS1"); // a counter with no views
 
 // { viewer, sealed, sealed_blake3 }, from tools/gen_page.zig. `sealed` is the
@@ -391,6 +415,8 @@ let client = null;
 let uploads = null;     // the "uploads" delegate, if the node accepted it
 let lastFile = null;
 let prepared = null;    // { bytes, mime, width, height, bitmap, note }
+let generation = 0;     // bumped per chosen file, so a slow prepare() can't overwrite a newer one
+let sharing = false;
 
 function toBlob(canvas, type, quality) {
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
@@ -434,13 +460,15 @@ async function prepare(file) {
   } catch {
     throw new Error("That doesn't look like an image your browser can open.");
   }
-  const fits = originalMime && original.length <= PIXIE_MAX_IMAGE;
+  const tooWide = bitmap.width > MAX_SIDE || bitmap.height > MAX_SIDE;
+  const fits = originalMime && original.length <= PIXIE_MAX_IMAGE && !tooWide;
   const describe = (mime) => PIXIE_FORMATS[mime]?.toUpperCase() ?? "image";
 
   if ($("original").checked) {
     if (fits) return { bytes: original, mime: originalMime, width: bitmap.width, height: bitmap.height, bitmap,
                        note: `Original file, unchanged: ${describe(originalMime)}, ${bitmap.width}×${bitmap.height}, ${pixieSize(original.length)}.` };
-    const why = originalMime ? `it's over ${pixieSize(PIXIE_MAX_IMAGE)}` : "Pixie can only keep WebP, PNG, JPEG, GIF and AVIF files";
+    const why = !originalMime ? "Pixie can only keep WebP, PNG, JPEG, GIF and AVIF files"
+      : tooWide ? `it's over ${MAX_SIDE} px wide or high` : `it's over ${pixieSize(PIXIE_MAX_IMAGE)}`;
     const out = await compress(bitmap);
     return { ...out, bitmap, note: `Can't keep the original (${why}), so it was compressed: ${describe(out.mime)}, ${out.width}×${out.height}, ${pixieSize(out.bytes.length)}.` };
   }
@@ -463,74 +491,122 @@ function drawPreview(bitmap) {
 }
 
 async function choose(file) {
-  if (!file) return;
+  if (!file || sharing) return;
+  const gen = ++generation;
   lastFile = file;
   prepared = null;
   $("result").hidden = true;
   $("upload").disabled = true;
   setStatus("Preparing the image…");
   try {
-    prepared = await prepare(file);
+    const ready = await prepare(file);
+    if (gen !== generation) return; // another file was chosen meanwhile
+    prepared = ready;
     drawPreview(prepared.bitmap);
     $("preview-info").textContent = prepared.note;
     $("preview").hidden = false;
     $("upload").disabled = !client;
     setStatus(client ? "Ready to share." : "Waiting for your Freenet node…");
   } catch (err) {
+    if (gen !== generation) return;
     $("preview").hidden = true;
     setStatus(err.message, true);
   }
 }
 
+/** Saves an entry to this Pixie build's list. Returns whether it worked. */
+async function saveUpload(key, secret, info) {
+  if (!uploads) return false;
+  try { await uploads.sendText(`add ${key} ${secret ?? "-"} ${JSON.stringify(info)}`); return true; }
+  catch (err) { $("uploads-note").textContent = `Couldn't save it to your list: ${err.message}`; return false; }
+}
+
+// The node may still finish a PUT that timed out or lost its connection.
+/** Whether this build's list already has a confirmed entry for `key`. */
+async function hasUpload(key) {
+  if (!uploads) return false;
+  try { return (await listUploads()).some((it) => it.key === key && !it.info.p); } catch { return false; }
+}
+
+const isUncertain = (err) => /timed out|connection closed/i.test(err?.message ?? "");
+
 async function share() {
-  if (!prepared || !client) return;
+  if (!prepared || !client || sharing) return;
+  sharing = true;
+  const gen = generation;
   $("upload").disabled = true;
   $("cancel").disabled = true;
   const encrypt = $("encrypt").checked;
+  const { bytes, mime, width, height } = prepared;
   try {
-    setStatus(`${encrypt ? "Encrypting and sharing" : "Sharing"} ${pixieSize(prepared.bytes.length)}…`);
-    const { bytes, mime, width, height } = prepared;
-    let key, secret = null, info;
+    setStatus(`${encrypt ? "Encrypting and sharing" : "Sharing"} ${pixieSize(bytes.length)}…`);
+    let image, state, secret = null, file = null;
     if (encrypt) {
       // pixie_sealed only accepts the pinned viewer; catch a mismatch here with a clear message.
       if (bytesToHex(blake3(new TextEncoder().encode(TEMPLATES.sealed))) !== TEMPLATES.sealed_blake3) {
         throw new Error("this page's encrypted-image viewer doesn't match the pinned one (rebuild Pixie)");
       }
       const sealed = await pixieSeal({ bytes, mime, width, height, viewer: TEMPLATES.sealed });
-      const image = client.contract("pixie_sealed", blake3(sealed.state)); // parameters = BLAKE3(state)
-      await image.put(sealed.state, { subscribe: true });
-      key = image.idString;
+      image = client.contract("pixie_sealed", blake3(sealed.state)); // parameters = BLAKE3(state)
+      state = sealed.state;
       secret = sealed.secret;
-      info = { t: Date.now(), e: 1, w: width, h: height, s: bytes.length };
-      showResult({ key, secret, preview: URL.createObjectURL(new Blob([bytes], { type: mime })) });
     } else {
-      const { state, meta } = pixiePack({ bytes, mime, width, height, viewer: TEMPLATES.viewer,
-                                          viewsCode: FreenetClient.contracts.pixie_views.codeHash, uploader: selfKey });
-      const image = client.contract("pixie_image", blake3(state)); // parameters = BLAKE3(state)
+      const packed = pixiePack({ bytes, mime, width, height, viewer: TEMPLATES.viewer,
+                                 viewsCode: FreenetClient.contracts.pixie_views.codeHash, uploader: selfKey });
+      image = client.contract("pixie_image", blake3(packed.state));
+      state = packed.state;
+      file = packed.meta.file;
+    }
+    const key = image.idString;
+    const info = encrypt ? { t: Date.now(), e: 1, w: width, h: height, s: bytes.length }
+                         : { t: Date.now(), f: file, w: width, h: height, s: bytes.length };
+
+    // Save the entry first, marked pending (p): if the upload times out but still
+    // completes, an encrypted image's secret is not lost with the page. A public
+    // image shared before has the same key (same bytes): leave its entry alone.
+    const known = await hasUpload(key);
+    const saved = known || await saveUpload(key, secret, { ...info, p: 1 });
+    let confirmed = true;
+    try {
       await image.put(state, { subscribe: true });
-      key = image.idString;
-      info = { t: Date.now(), f: meta.file, w: width, h: height, s: bytes.length };
-      showResult({ key, file: meta.file });
-      // The view counter: one pixie_views instance per image (parameters = the image's id).
-      try { await client.contract("pixie_views", image.id).put(VIEWS_EMPTY); }
-      catch (err) { console.warn("pixie: couldn't create the view counter:", err.message); }
+    } catch (err) {
+      if (!isUncertain(err)) {
+        if (saved && !known) {
+          await uploads.sendText(`remove ${key}`).catch(() => {});
+          await refreshUploads().catch(() => {});
+        }
+        throw err;
+      }
+      confirmed = false; // the node may still finish it
     }
-    $("preview").hidden = true;
-    setStatus("Shared.");
-    if (uploads) {
-      try { await uploads.sendText(`add ${key} ${secret ?? "-"} ${JSON.stringify(info)}`); await refreshUploads(); }
-      catch (err) { $("uploads-note").textContent = `Couldn't save it to your list: ${err.message}`; }
+    if (confirmed) {
+      if (saved) await saveUpload(key, secret, info);
+      if (!encrypt) {
+        // The view counter: one pixie_views instance per image (parameters = the image's id).
+        try { await client.contract("pixie_views", image.id).put(VIEWS_EMPTY); }
+        catch (err) { console.warn("pixie: couldn't create the view counter:", err.message); }
+      }
     }
+    showResult({ key, file, secret, preview: encrypt ? URL.createObjectURL(new Blob([bytes], { type: mime })) : null, saved, confirmed });
+    if (gen === generation) $("preview").hidden = true;
+    setStatus(confirmed ? "Shared." : "Your node hasn't confirmed the upload yet; it may still be finishing.", !confirmed);
+    if (uploads) await refreshUploads().catch((err) => { $("uploads-note").textContent = `Couldn't load your list: ${err.message}`; });
   } catch (err) {
     setStatus(`Couldn't share: ${err.message}`, true);
-    $("upload").disabled = false;
+    $("upload").disabled = gen !== generation || !prepared;
   } finally {
+    sharing = false;
     $("cancel").disabled = false;
   }
 }
 
-function showResult({ key, file = null, secret = null, preview = null }) {
+function showResult({ key, file = null, secret = null, preview = null, saved = true, confirmed = true }) {
   const sealed = secret !== null;
+  const notes = [];
+  if (!confirmed) notes.push("The upload wasn't confirmed in time. It may still be finishing; open the link in a while to check.");
+  if (sealed && !saved) notes.push("This link isn't saved in your list (the list isn't available). Copy it now: it can't be recovered later.");
+  $("result-unsaved").textContent = notes.join(" ");
+  $("result-unsaved").hidden = notes.length === 0;
   for (const el of document.querySelectorAll(".public-only")) el.hidden = sealed;
   for (const el of document.querySelectorAll(".sealed-only")) el.hidden = !sealed;
   $("result-title").textContent = sealed ? "Shared, encrypted" : "Shared";
@@ -543,15 +619,16 @@ function showResult({ key, file = null, secret = null, preview = null }) {
   $("result").hidden = false;
 }
 
-async function copy(text, button) {
+async function copy(text, button, field = null) {
+  const label = button.dataset.label ?? (button.dataset.label = button.textContent);
   try {
     await navigator.clipboard.writeText(text);
-    const label = button.textContent;
     button.textContent = "Copied";
-    setTimeout(() => { button.textContent = label; }, 1200);
   } catch {
-    button.textContent = "Select and copy";
+    field?.select(); // the user can copy the selection themselves
+    button.textContent = field ? "Selected" : "Can't copy";
   }
+  setTimeout(() => { button.textContent = label; }, 1400);
 }
 
 // Small line icons (24x24, drawn with currentColor) for the upload cards.
@@ -596,8 +673,13 @@ function forgetButton(key) {
       return;
     }
     clearTimeout(timer);
-    await uploads.sendText(`remove ${key}`);
-    await refreshUploads();
+    try {
+      await uploads.sendText(`remove ${key}`);
+      await refreshUploads();
+    } catch (err) {
+      reset();
+      setStatus(`Couldn't forget it: ${err.message}`, true);
+    }
   };
   b.onblur = () => { clearTimeout(timer); reset(); };
   return b;
@@ -605,14 +687,27 @@ function forgetButton(key) {
 
 let keptAlive = false;
 
-/** "<key> <secret|-|locked> <info>" lines from the uploads delegate, newest first. */
+/** The fields Pixie stores per entry, validated (entries come from the delegate, or an import). */
+function cleanInfo(x) {
+  const info = {};
+  if (!x || typeof x !== "object" || Array.isArray(x)) return info;
+  for (const k of ["t", "w", "h", "s"]) if (Number.isSafeInteger(x[k]) && x[k] >= 0) info[k] = x[k];
+  if (typeof x.f === "string" && /^image\.[a-z]+$/.test(x.f)) info.f = x.f;
+  if (x.e === 1) info.e = 1;
+  if (x.p === 1) info.p = 1;
+  return info;
+}
+
+/** Validated entries of this Pixie build's list ("<key> <secret|-> <info>"), newest first. */
 async function listUploads() {
   return (await uploads.sendText("list")).map((line) => {
     const [key, secret, ...rest] = line.split(" ");
-    let info = {};
-    try { info = JSON.parse(rest.join(" ")); } catch {}
-    return { key, secret, info, sealed: secret !== "-" };
-  }).filter((it) => PIXIE_KEY.test(it.key) && (it.sealed || /^image\.[a-z]+$/.test(it.info.f ?? "")))
+    let parsed = null;
+    try { parsed = JSON.parse(rest.join(" ")); } catch {}
+    const info = cleanInfo(parsed);
+    const sealed = PIXIE_SECRET.test(secret ?? "");
+    return { key, secret: sealed ? secret : null, info, sealed };
+  }).filter((it) => PIXIE_KEY.test(it.key ?? "") && (it.sealed || it.info.f))
     .sort((a, b) => (b.info.t ?? 0) - (a.info.t ?? 0));
 }
 
@@ -623,16 +718,15 @@ async function refreshUploads() {
 
   $("uploads").replaceChildren(...items.map(({ key, secret, info, sealed }) => {
     const li = document.createElement("li");
-    const locked = sealed && secret === "locked";
     let thumb;
     if (sealed) {
       // Encrypted: no thumbnail (that would mean fetching and decrypting every image).
-      thumb = document.createElement(locked ? "div" : "a");
+      thumb = document.createElement("a");
       thumb.className = "thumb tile";
-      if (!locked) thumb.href = `/v1/contract/web/${key}/#k=${secret}`;
+      thumb.href = `/v1/contract/web/${key}/#k=${secret}`;
       thumb.innerHTML = ICONS.lock;
       const label = document.createElement("span");
-      label.textContent = locked ? "Encrypted · from another Pixie version" : "Encrypted";
+      label.textContent = "Encrypted";
       thumb.append(label);
     } else {
       thumb = document.createElement("a");
@@ -655,14 +749,15 @@ async function refreshUploads() {
     const sub = document.createElement("div");
     sub.className = "sub";
     const date = document.createElement("span");
-    date.textContent = info.t ? new Date(info.t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
+    date.textContent = [info.t ? new Date(info.t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "",
+                        info.p ? "upload not confirmed" : ""].filter(Boolean).join(" · ");
     const views = document.createElement("span");
     sub.append(date, views);
     meta.append(main, sub);
 
     const actions = document.createElement("div");
     actions.className = "actions";
-    if (sealed && !locked) actions.append(copyButton(ICONS.key, "Secret link", () => sealedUrl(key, secret), "Copy the link, key included"));
+    if (sealed) actions.append(copyButton(ICONS.key, "Secret link", () => sealedUrl(key, secret), "Copy the link, key included"));
     if (!sealed) {
       counters.push([views, key]);
       actions.append(copyButton(ICONS.link, "Page", () => pageUrl(key), "Copy the page link"),
@@ -673,8 +768,8 @@ async function refreshUploads() {
     return li;
   }));
   $("uploads-note").textContent = items.length
-    ? "Kept privately on your own node, including the keys of encrypted images. “Forget” only removes an image from this list."
-    : "Nothing yet. Images you share appear here, kept privately on your own node.";
+    ? "Kept privately on your own node, for this Pixie version only (other apps can't see it). It includes the keys of encrypted images. “Forget” only removes an image from this list."
+    : "Nothing yet. Images you share appear here, kept privately on your own node for this Pixie version. Coming from another version? Use “Import list”.";
 
   // In the background, after anything already queued: view counts of recent
   // public images, and (once) subscriptions so this node keeps hosting them.
@@ -690,6 +785,51 @@ async function refreshUploads() {
       for (const { key } of items.slice(0, KEEP_ALIVE)) await client.contractAt(key).subscribe(() => {}).catch(() => {});
     }
   })();
+}
+
+// ---- export / import ----
+// Each Pixie build has its own list (the delegate keys it by the page's id), so
+// a new build starts empty. These move a list over by copy and paste.
+
+function openTransfer(mode, text = "") {
+  $("transfer").hidden = false;
+  $("transfer-text").value = text;
+  $("transfer-text").readOnly = mode === "export";
+  $("transfer-copy").hidden = mode !== "export";
+  $("transfer-go").hidden = mode !== "import";
+  $("transfer-hint").textContent = mode === "export"
+    ? "Your list, including the keys of your encrypted images: anyone with this text can open them. Keep it private. Paste it into “Import list” in another Pixie version."
+    : "Paste a list exported from another Pixie version, then press Import. Entries with the same image replace the ones here.";
+  (mode === "export" ? $("transfer-copy") : $("transfer-text")).focus();
+}
+
+async function exportList() {
+  try {
+    const items = (await listUploads()).map(({ key, secret, info }) => (secret ? { key, secret, info } : { key, info }));
+    openTransfer("export", JSON.stringify({ pixie_uploads: 1, items }));
+  } catch (err) {
+    setStatus(`Couldn't export the list: ${err.message}`, true);
+  }
+}
+
+async function importList() {
+  let data;
+  try { data = JSON.parse($("transfer-text").value); } catch { data = null; }
+  if (!data || data.pixie_uploads !== 1 || !Array.isArray(data.items)) {
+    $("transfer-hint").textContent = "That isn't a list exported from Pixie.";
+    return;
+  }
+  let added = 0, skipped = 0;
+  for (const item of data.items) {
+    const info = cleanInfo(item?.info);
+    const secret = PIXIE_SECRET.test(item?.secret ?? "") ? item.secret : null;
+    const text = JSON.stringify(info);
+    if (!PIXIE_KEY.test(item?.key ?? "") || (!secret && !info.f) || text.length > MAX_INFO) { skipped++; continue; }
+    try { await uploads.sendText(`add ${item.key} ${secret ?? "-"} ${text}`); added++; } catch { skipped++; }
+  }
+  $("transfer").hidden = true;
+  setStatus(`Imported ${added} ${added === 1 ? "image" : "images"}${skipped ? `, skipped ${skipped}` : ""}.`, skipped > 0);
+  await refreshUploads().catch(() => {});
 }
 
 // ---- tab icon ----
@@ -731,8 +871,13 @@ updateDropHint();
 $("original").onchange = () => { updateDropHint(); if (lastFile && !$("preview").hidden) choose(lastFile); };
 $("encrypt").onchange = () => { $("upload").textContent = $("encrypt").checked ? "Encrypt and share" : "Share on Freenet"; };
 $("upload").onclick = share;
-$("cancel").onclick = () => { $("preview").hidden = true; prepared = null; setStatus(client ? "Ready." : ""); $("file").click(); };
-for (const b of document.querySelectorAll("button[data-copy]")) b.onclick = () => copy($(b.dataset.copy).value, b);
+$("cancel").onclick = () => { generation++; $("preview").hidden = true; prepared = null; setStatus(client ? "Ready." : ""); $("file").click(); };
+for (const b of document.querySelectorAll("button[data-copy]")) b.onclick = () => copy($(b.dataset.copy).value, b, $(b.dataset.copy));
+$("export").onclick = exportList;
+$("import").onclick = () => openTransfer("import");
+$("transfer-go").onclick = importList;
+$("transfer-copy").onclick = () => copy($("transfer-text").value, $("transfer-copy"), $("transfer-text"));
+$("transfer-close").onclick = () => { $("transfer").hidden = true; $("transfer-text").value = ""; };
 
 (async () => {
   try {
@@ -751,10 +896,15 @@ for (const b of document.querySelectorAll("button[data-copy]")) b.onclick = () =
   }
   try {
     uploads = await client.delegate("uploads");
+  } catch (err) {
+    $("uploads-note").textContent = `Your upload list isn't available: ${err.message}`;
+    return;
+  }
+  $("list-tools").hidden = false;
+  try {
     await refreshUploads();
   } catch (err) {
-    uploads = null;
-    $("uploads-note").textContent = `Your upload list isn't available: ${err.message}`;
+    $("uploads-note").textContent = `Couldn't load your list: ${err.message}`; // saving still works
   }
 })();
 </script>

@@ -14,8 +14,8 @@ merges, byte-exact wire formats.
 src/image.zig       pixie_image: public image (one instance per image)
 src/sealed.zig      pixie_sealed: encrypted image + the format, Padmé, reference seal/open, test vector
 src/views.zig       pixie_views: view counter of a public image (params = the image's id)
-src/uploads.zig     uploads delegate: the user's list; encrypted images' secrets bound to the storing origin
-src/archive.zig     tar.xz -> files (strict), shared by the contracts
+src/uploads.zig     uploads delegate: the user's list, one per web-app origin (= per Pixie build)
+src/archive.zig     tar.xz -> files, strict (only the layout Pixie writes), + the canonical writer for tests
 src/common.zig      max_image, max_page, formats, hasMagic (shared; see "Gotchas")
 web/index.html      uploader: compression, packing (tar, stored xz, state), encryption, list
 web/viewer.html     public viewer template: {{file}} {{width}} {{height}} {{size}} {{kind}} {{back}} {{views_code}}
@@ -76,9 +76,17 @@ through `{{views_code}}`.
   metadata. The first version put it in the metadata, and the node's gateway
   refused to serve the page: it caps metadata at 1 kB (`MAX_METADATA_SIZE` in
   freenet-core's app_packaging.rs; it also caps the packed site at 100 MB). The
-  viewer GETs its own state and reads the archive in plain JS, so the contract
-  requires a stored xz (`archive.isStoredXz`): every valid encrypted image can be
-  opened by the pinned viewer, which has no LZMA decoder.
+  viewer GETs its own state and reads the archive in plain JS. It has no LZMA
+  decoder, so the archive must be a stored xz, which `archive.unpack` requires.
+- **The archive reader is strict** (`src/archive.zig`): one stored xz block with
+  correct CRCs and nothing after it; a tar of plain ustar files (typeflag '0', no
+  prefix, link name, pax or GNU headers), canonical checksums, no duplicate
+  names, zero padding and a proper end. The contract reads the archive with
+  std.tar; the node's gateway unpacks it with Rust's tar crate. Any archive the
+  two could read differently (a pax path, a GNU long name, a duplicate) would let
+  the contract check one `index.html` while the gateway serves another, so the
+  contracts accept only the exact layout the uploader writes. The pinned viewer's
+  JS reader is strict the same way.
 - **Key commitment** (HKDF "commit" output stored in clear): AES-GCM isn't key-
   committing, so without it one ciphertext could show different images under
   two links.
@@ -99,10 +107,19 @@ through `{{views_code}}`.
   page is filled in per image).
 - **No counter, no requests besides its own GET, on encrypted images** (the
   user's requirement). The public viewer's counter uses anonymous random tokens.
-- **Secrets in the delegate are bound to the origin** (the attested web-app
-  contract id that stored them). Otherwise any Freenet app could ask the uploads
-  delegate for the list and get every key. The cost: a new Pixie build (new id)
-  sees older encrypted entries as "locked".
+- **One list per origin** (the attested web-app contract id): entries are stored
+  under `<hex origin>:up:<key>` / `<hex origin>:sk:<key>`, and each app sees only
+  its own. Otherwise any Freenet app could ask the uploads delegate for the list
+  and get every key. Requests from anything but a web app are refused. The cost:
+  a new Pixie build (new id) starts with an empty list, so the uploader has
+  "Export list" / "Import list" (`{"pixie_uploads":1,"items":[{key,secret?,info}]}`,
+  validated on import).
+- **The uploader saves an entry before the PUT**, with `"p":1` (pending), and
+  re-saves it without `p` once the node accepts. On a timeout or a dropped
+  connection the entry stays (the PUT may still complete); on a definite error it
+  is removed. A public image shared before has the same key (same bytes), so an
+  existing confirmed entry is never overwritten with a pending one or removed. Entries from the delegate and from imports are validated
+  (`cleanInfo`, key and secret regexes) before they reach the DOM.
 - **Viewers are real HTML files, assembled at build time** by
   `tools/gen_page.zig`, because both need freenet.js (WebSocket GET for the
   encrypted one, the counter for the public one). The uploader reads them from a
@@ -131,12 +148,18 @@ through `{{views_code}}`.
 - `web/index.html` must contain `<!-- pixie:templates -->`, `<!-- pixie:version -->` and the exact tag
   `<script src="freenet.js"></script>` once each; each viewer must contain
   `<script src="pixie:freenet.js"></script>` once. The gen tool checks.
-- Viewer templates must not contain `{{` except real placeholders.
-- `PIXIE_MAX_IMAGE` (page) = `max_image`; `MAX_VIEWS` (pages) = `max_tokens`.
+- Viewer templates must not contain `{{` except real placeholders. The gen tool
+  allows only file, width, height, size, kind, back and views_code in viewer.html,
+  none in sealed.html, rejects a freenet.js containing `<!--`, and checks both
+  viewers against `common.max_page` (importing src/common.zig as `common`).
+- Page constants that mirror Zig ones: `PIXIE_MAX_IMAGE` = `max_image`,
+  `PIXIE_MAX_PAGE` = `max_page`, `MAX_SIDE` = `max_side`, `MAX_INFO` = `max_info`,
+  `MAX_VIEWS` = `max_tokens`.
 - **Changing a contract file changes every future key of that kind** (also
   library changes it uses and Zig upgrades); changing `web/viewer.html` or
   freenet.js changes new public images' bytes, hence keys. Old links keep working.
-- **Changing `src/uploads.zig` orphans users' upload lists.**
+- **Changing `src/uploads.zig` orphans users' upload lists** (all builds), and
+  any change to the uploader page makes a new build with its own, empty list.
 - The encrypted viewer reloads on `hashchange` (a new key in the same tab).
 - **Tab icon and title belong to the node's shell page.** The uploader sets them by
   posting `{ __freenet_shell__: true, type: "favicon", href }` (and `type: "title"`)
@@ -168,10 +191,12 @@ through `{{views_code}}`.
   agent environment), following the 0.17 patterns freenet-zig uses. New APIs
   not used by the library yet: `std.json.parseFromSliceLeaky`,
   `std.crypto.kdf.hkdf.HkdfSha256`, `std.crypto.aead.aes_gcm.Aes256Gcm`,
-  `std.crypto.timing_safe.eql`, `std.sort.asc`, `std.ascii.indexOfIgnoreCase`,
-  `std.unicode.utf8ValidateSlice`, `std.crypto.hash.Blake3.hash`,
-  `Run.addOutputFileArg2`, `Module.addImport` with a generated file. Expect small
-  compile fixes.
+  `std.crypto.timing_safe.eql`, `std.sort.asc`, `std.mem.allEqual`,
+  `ArrayList.appendNTimes`, `std.fmt.bytesToHex`, `std.hash.Crc32` (the library
+  uses it too), `Run.addOutputFileArg2`, `Module.addImport` with a generated file.
+  The user has compiled earlier versions with `zig build test`; the strict
+  archive reader, the per-origin delegate and the gen tool checks are new since.
+  Expect small compile fixes.
 - **Viewer pinning: checked end to end** (with the gen step emulated). The viewer
   bytes the browser writes into an encrypted image (after the JSON/UTF-8 round
   trip, with non-ASCII characters) are identical to the pinned page and hash to
@@ -185,12 +210,20 @@ through `{{views_code}}`.
   `seal` is asserted against the same vector, once the tests run.
 - **JS packer** (tar + stored xz + state): verified with liblzma and Python's
   `tarfile` (sizes 24 B to 4 MiB).
+- **Strict archive reader:** ported line by line to Python. It accepts every
+  archive the JS packer writes (1 B to 4 MiB, around the 512 B and 64 KiB
+  boundaries), with the same files as liblzma + `tarfile`. It rejects pax
+  (`x`/`g`), GNU long names, GNU magic, the ustar prefix, links, directories,
+  duplicates, paths, base-256 sizes, compressed xz, a bad CRC, stream padding, a
+  second stream, truncation, junk after the tar and missing end blocks. The fake
+  node in the browser tests checks every upload with that port. The encrypted
+  viewer's JS reader rejects the same kinds of archive.
 - **Pages: run in headless Chromium against a fake node** (the gen step and
   freenet-pack emulated in Python with the same algorithm). Public upload; public
   viewer counting 1 → 2 views; encrypted upload; encrypted viewer decrypting,
   refusing a missing key and a wrong key, and recovering when the key changes in
   the same tab; zero counter requests from the encrypted viewer; uploads list with
-  public, encrypted and "locked" entries.
+  public and encrypted entries, export and import, the pending/timeout path.
 - **Live node:** the user opened an encrypted image on a real node. It failed
   because of the gateway's 1 kB metadata cap, which led to the `image.sealed`
   layout (re-verified with the fake node: empty metadata, stored archive, pinned
@@ -204,6 +237,4 @@ through `{{views_code}}`.
 
 - Always-on pinning via a delegate (needs delegate outbound requests in freenet-zig).
 - River integration (README "For other apps").
-- Migrating encrypted entries to a new Pixie build (e.g. an "export links" view
-  in the old version).
 - Albums (signed, updatable list contract); upload progress / longer timeouts.

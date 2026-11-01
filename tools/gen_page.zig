@@ -20,21 +20,33 @@
 //!
 //! The uploader's own `<script src="freenet.js"></script>` is left alone for
 //! freenet-pack.
+//!
+//! It also refuses inputs that would break a page later: a freenet.js that could
+//! end or confuse an inline script block, an unknown `{{placeholder}}` in
+//! viewer.html (or any in sealed.html, which is pinned as it is), and viewers that
+//! won't fit the contracts' page limit.
 
 const std = @import("std");
 const Io = std.Io;
+const common = @import("common");
 
 const client_tag = "<script src=\"pixie:freenet.js\"></script>";
 const templates_marker = "<!-- pixie:templates -->";
 const version_marker = "<!-- pixie:version -->";
 const max_file = 16 * 1024 * 1024;
+/// The `{{name}}` placeholders the uploader fills in viewer.html (pixieFill).
+const placeholders = [_][]const u8{ "file", "width", "height", "size", "kind", "back", "views_code" };
+/// Room left in `common.max_page` for the filled-in placeholder values.
+const fill_room = 4096;
+
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const io = init.io;
     const args = try init.minimal.args.toSlice(arena);
     if (args.len != 8) {
-        std.debug.print("usage: pixie-gen-page <index.html> <viewer.html> <sealed.html> <freenet.js> <build.zig.zon> <out.html> <out_pin.zig>\n", .{});
+        std.debug.print("usage: pixie-gen-page <index.html> <viewer.html> <sealed.html> <freenet.js> " ++
+            "<build.zig.zon> <out.html> <out_pin.zig>\n", .{});
         return error.InvalidArgs;
     }
     const cwd = Io.Dir.cwd();
@@ -53,7 +65,18 @@ pub fn main(init: std.process.Init) !void {
     try cwd.writeFile(io, .{ .sub_path = args[7], .data = out.pin });
 }
 
-pub const Error = error{ MissingTemplatesMarker, MissingVersionMarker, MissingVersion, InvalidVersion, MissingClientTag, ClientContainsScriptEnd, InvalidUtf8 } || std.mem.Allocator.Error;
+pub const Error = error{
+    MissingTemplatesMarker,
+    MissingVersionMarker,
+    MissingVersion,
+    InvalidVersion,
+    MissingClientTag,
+    ClientContainsScriptEnd,
+    ClientContainsCommentStart,
+    UnknownPlaceholder,
+    ViewerTooLarge,
+    InvalidUtf8,
+} || std.mem.Allocator.Error;
 
 pub const Output = struct {
     /// The uploader page.
@@ -62,11 +85,23 @@ pub const Output = struct {
     pin: []u8,
 };
 
-pub fn generate(gpa: std.mem.Allocator, index: []const u8, viewer: []const u8, sealed: []const u8, client: []const u8, zon: []const u8) Error!Output {
+pub fn generate(
+    gpa: std.mem.Allocator,
+    index: []const u8,
+    viewer: []const u8,
+    sealed: []const u8,
+    client: []const u8,
+    zon: []const u8,
+) Error!Output {
     if (std.mem.count(u8, index, templates_marker) != 1) return error.MissingTemplatesMarker;
     if (std.mem.count(u8, index, version_marker) != 1) return error.MissingVersionMarker;
     const version = try zonVersion(zon);
     if (containsScriptEnd(client)) return error.ClientContainsScriptEnd;
+    // `<!--` inside a script block switches the HTML parser into its "escaped"
+    // states, where a later `<script` changes where the block ends.
+    if (std.mem.indexOf(u8, client, "<!--") != null) return error.ClientContainsCommentStart;
+    try checkPlaceholders(viewer, &placeholders);
+    try checkPlaceholders(sealed, &.{});
     const inline_client = try std.mem.concat(gpa, u8, &.{ "<script>\n", client, "\n</script>" });
 
     const viewer_page = try withClient(gpa, viewer, inline_client);
@@ -75,6 +110,8 @@ pub fn generate(gpa: std.mem.Allocator, index: []const u8, viewer: []const u8, s
     // as UTF-8; that only reproduces these exact bytes (and the pinned hash)
     // if they are valid UTF-8.
     if (!isUtf8(viewer_page) or !isUtf8(sealed_page)) return error.InvalidUtf8;
+    if (viewer_page.len > common.max_page - fill_room) return error.ViewerTooLarge;
+    if (sealed_page.len > common.max_page) return error.ViewerTooLarge;
     const hash = blake3(sealed_page);
 
     var json: std.ArrayList(u8) = .empty;
@@ -124,6 +161,20 @@ fn zonVersion(zon: []const u8) Error![]const u8 {
     return version;
 }
 
+/// Every `{{name}}` in `page` must be one of `allowed`.
+fn checkPlaceholders(page: []const u8, allowed: []const []const u8) Error!void {
+    var rest = page;
+    while (std.mem.indexOf(u8, rest, "{{")) |start| {
+        const after = rest[start + 2 ..];
+        const len = std.mem.indexOf(u8, after, "}}") orelse return error.UnknownPlaceholder;
+        const name = after[0..len];
+        for (allowed) |a| {
+            if (std.mem.eql(u8, a, name)) break;
+        } else return error.UnknownPlaceholder;
+        rest = after[len + 2 ..];
+    }
+}
+
 fn withClient(gpa: std.mem.Allocator, page: []const u8, inline_client: []const u8) Error![]u8 {
     if (std.mem.count(u8, page, client_tag) != 1) return error.MissingClientTag;
     return std.mem.replaceOwned(u8, gpa, page, client_tag, inline_client);
@@ -151,14 +202,22 @@ fn isUtf8(s: []const u8) bool {
     var i: usize = 0;
     while (i < s.len) {
         const c = s[i];
-        const n: usize = if (c < 0x80) 1 else if (c >= 0xc2 and c <= 0xdf) 2 else if (c >= 0xe0 and c <= 0xef) 3 else if (c >= 0xf0 and c <= 0xf4) 4 else return false;
+        const n: usize = switch (c) {
+            0x00...0x7f => 1,
+            0xc2...0xdf => 2,
+            0xe0...0xef => 3,
+            0xf0...0xf4 => 4,
+            else => return false,
+        };
         if (n > s.len - i) return false;
         for (s[i + 1 .. i + n]) |cont| {
             if ((cont & 0xc0) != 0x80) return false;
         }
         if (n >= 3) {
             const c1 = s[i + 1];
-            if ((c == 0xe0 and c1 < 0xa0) or (c == 0xed and c1 > 0x9f) or (c == 0xf0 and c1 < 0x90) or (c == 0xf4 and c1 > 0x8f)) return false;
+            const overlong = (c == 0xe0 and c1 < 0xa0) or (c == 0xf0 and c1 < 0x90);
+            const out_of_range = (c == 0xed and c1 > 0x9f) or (c == 0xf4 and c1 > 0x8f); // surrogates, > U+10FFFF
+            if (overlong or out_of_range) return false;
         }
         i += n;
     }
@@ -189,7 +248,9 @@ fn appendJsonString(gpa: std.mem.Allocator, out: *std.ArrayList(u8), s: []const 
         '\n' => try out.appendSlice(gpa, "\\n"),
         '\r' => try out.appendSlice(gpa, "\\r"),
         '\t' => try out.appendSlice(gpa, "\\t"),
-        '<', '>', '&', 0...8, 11, 12, 14...0x1f, 0x7f => try out.appendSlice(gpa, &.{ '\\', 'u', '0', '0', hex_digits[c >> 4], hex_digits[c & 15] }),
+        '<', '>', '&', 0...8, 11, 12, 14...0x1f, 0x7f => {
+            try out.appendSlice(gpa, &.{ '\\', 'u', '0', '0', hex_digits[c >> 4], hex_digits[c & 15] });
+        },
         else => try out.append(gpa, c),
     };
     try out.append(gpa, '"');
@@ -279,4 +340,18 @@ test "generate inlines the client and the templates, and pins the encrypted view
     try testing.expectError(error.MissingClientTag, generate(a, index, "<p>no tag</p>", sealed, "", zon));
     try testing.expectError(error.ClientContainsScriptEnd, generate(a, index, viewer, sealed, "x = '</SCRIPT>'", zon));
     try testing.expectError(error.InvalidUtf8, generate(a, index, viewer, "\xff" ++ client_tag, "", zon));
+    try testing.expectError(error.ClientContainsCommentStart, generate(a, index, viewer, sealed, "x = '<!--'", zon));
+    try testing.expectError(error.UnknownPlaceholder, generate(a, index, "{{nope}}" ++ client_tag, sealed, "", zon));
+    try testing.expectError(error.UnknownPlaceholder, generate(a, index, "{{file" ++ client_tag, sealed, "", zon));
+    try testing.expectError(error.UnknownPlaceholder, generate(a, index, viewer, "{{file}}" ++ client_tag, "", zon));
+    const big = try a.alloc(u8, common.max_page);
+    @memset(big, 'x');
+    try testing.expectError(error.ViewerTooLarge, generate(a, index, viewer, sealed, big, zon));
+}
+
+test "placeholders" {
+    try checkPlaceholders("{{file}} and {{views_code}}", &placeholders);
+    try checkPlaceholders("no placeholders, just { and }", &.{});
+    try testing.expectError(error.UnknownPlaceholder, checkPlaceholders("{{}}", &placeholders));
+    try testing.expectError(error.UnknownPlaceholder, checkPlaceholders("{{file}}{{x}}", &placeholders));
 }

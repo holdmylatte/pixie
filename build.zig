@@ -28,12 +28,15 @@ pub fn build(b: *std.Build) void {
     // tools/gen_page.zig builds the uploader page, with both image viewers (and
     // freenet.js for them) inlined, and `sealed_viewer`: the exact encrypted
     // viewer page and its hash, which pixie_sealed pins.
+    // It checks the viewers against src/common.zig's page limit.
+    const common = b.createModule(.{ .root_source_file = b.path("src/common.zig") });
     const gen = b.addExecutable(.{
         .name = "pixie-gen-page",
         .root_module = b.createModule(.{
             .root_source_file = b.path("tools/gen_page.zig"),
             .target = b.graph.host,
             .optimize = .safe,
+            .imports = &.{.{ .name = "common", .module = common }},
         }),
     });
     const gen_page = b.addRunArtifact(gen);
@@ -74,6 +77,7 @@ pub fn build(b: *std.Build) void {
     const gen_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("tools/gen_page.zig"),
         .target = b.graph.host,
+        .imports = &.{.{ .name = "common", .module = common }},
     }) });
     test_step.dependOn(&b.addRunArtifact(gen_tests).step);
 }

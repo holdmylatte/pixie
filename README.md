@@ -31,8 +31,12 @@ Built with [freenet-zig](../freenet-zig).
   WebSocket API, decrypts, and shows the image. It talks to nothing else.
 - **The encrypted viewer is pinned:** `pixie_sealed` accepts only one exact
   `index.html`, the page built from `web/sealed.html` (its BLAKE3 hash is compiled
-  into the contract). So opening any encrypted Pixie link, whoever uploaded it,
+  into the contract). So any link to a `pixie_sealed` image, whoever uploaded it,
   runs that page and nothing else: no hidden read receipts, no fake prompts.
+  This protects links whose contract really is `pixie_sealed`. A look-alike link
+  to some other contract runs that contract's own page, and the URL alone doesn't
+  show the difference. Apps that check the contract's code hash before opening a
+  link (see "For other apps") get the full guarantee.
 - **View counter** (`pixie_views`, `src/views.zig`), public images only: one
   contract per image. Each page view adds a random 8-byte token, so it records
   that a view happened, not who viewed. Merging is a set union. It counts up to
@@ -41,16 +45,21 @@ Built with [freenet-zig](../freenet-zig).
   WebP), longest side up to 2048 px, aiming for about 1 MB, with EXIF (such as GPS)
   stripped. "Keep the original" uploads the file unchanged; GIFs stay as they are.
 - **Your uploads:** a delegate (`src/uploads.zig`) keeps the list on your own
-  node, including the keys of encrypted images. A key is handed back only to the
-  Pixie page that stored it (the node attests which app is asking), so other
-  Freenet apps can't read your keys.
+  node, including the keys of encrypted images. Each Pixie build has its own
+  list: the node attests which app is asking, and the delegate only shows an app
+  the entries it stored. Other Freenet apps can't read your keys. "Export list"
+  and "Import list" move a list to another Pixie build by copy and paste (the
+  exported text contains the keys, so keep it private).
+- **Uploads are saved to the list before they are sent,** marked "not
+  confirmed" until the node accepts them, so an encrypted image's key isn't lost
+  if the upload times out but still goes through.
 
 ```
 src/image.zig       pixie_image contract (public images)
 src/sealed.zig      pixie_sealed contract + the encryption format (reference seal/open in Zig)
 src/views.zig       pixie_views contract (view counter)
 src/uploads.zig     uploads delegate (your private list)
-src/archive.zig     tar.xz reader for the contracts' checks
+src/archive.zig     strict tar.xz reader for the contracts' checks (only the exact layout Pixie writes)
 src/common.zig      shared limits and image formats
 web/index.html      uploader page (packing, compression, encryption)
 web/viewer.html     public image page template
@@ -108,8 +117,10 @@ and creates one instance per image (plus a counter for public ones).
   while it's open.
 - Rebuilding a contract changes its code, so new uploads get different keys
   (old links keep working). That includes any change to `web/sealed.html` or to
-  freenet.js, because the encrypted viewer is pinned inside `pixie_sealed`. Rebuilding the uploads delegate orphans the list,
-  and a new Pixie build sees older encrypted entries as "locked".
+  freenet.js, because the encrypted viewer is pinned inside `pixie_sealed`.
+- **Each Pixie build starts with an empty list** (a new build is a new app to the
+  node). Use "Export list" in the old one and "Import list" in the new one.
+  Changing the uploads delegate itself orphans every list.
 - Each request waits at most 30 s for the node (freenet.js's timeout).
 
 ## For other apps (River and friends)

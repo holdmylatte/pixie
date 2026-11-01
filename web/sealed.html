@@ -73,35 +73,51 @@ function sniff(b) {
  * the contract's content address and from AES-GCM, so the xz checksums are skipped.)
  */
 function readArchive(state) {
+  const bad = (why) => { throw new Error(why); };
   const view = new DataView(state.buffer, state.byteOffset, state.byteLength);
-  const metaLen = Number(view.getBigUint64(0));
-  const xz = state.subarray(16 + metaLen, 16 + metaLen + Number(view.getBigUint64(8 + metaLen)));
+  if (state.length < 16) bad("short state");
+  const metaLen = view.getBigUint64(0);
+  if (metaLen > BigInt(state.length - 16)) bad("short state");
+  const archiveLen = view.getBigUint64(8 + Number(metaLen));
+  if (archiveLen !== BigInt(state.length - 16 - Number(metaLen))) bad("bad archive length");
+  const xz = state.subarray(16 + Number(metaLen));
   // stream header (12 bytes), block header ((byte 12 + 1) * 4 bytes), then the chunks
+  if (xz.length < 13) bad("short archive");
   const parts = [];
   let total = 0;
   for (let pos = 12 + (xz[12] + 1) * 4; ;) {
+    if (pos + 3 > xz.length) bad("truncated archive");
     const control = xz[pos];
     if (control === 0x00) break;
-    if (control !== 0x01 && control !== 0x02) throw new Error("compressed archive");
+    if (control !== 0x01 && (control !== 0x02 || parts.length === 0)) bad("compressed archive");
     const n = ((xz[pos + 1] << 8) | xz[pos + 2]) + 1;
-    if (pos + 3 + n > xz.length) throw new Error("truncated archive");
+    if (pos + 3 + n > xz.length) bad("truncated archive");
     parts.push(xz.subarray(pos + 3, pos + 3 + n));
     total += n;
     pos += 3 + n;
   }
   const tar = new Uint8Array(total);
-  parts.reduce((off, p) => { tar.set(p, off); return off + p.length; }, 0);
-  // ustar: 512-byte headers (name at 0, octal size at 124), data padded to 512
-  const text = (b) => new TextDecoder().decode(b).replace(/\0[\s\S]*$/, "");
-  const files = {};
-  for (let off = 0; off + 512 <= tar.length;) {
+  parts.reduce((off, part) => { tar.set(part, off); return off + part.length; }, 0);
+  // ustar, as Pixie writes it: regular files only, no prefix, data padded to 512
+  const ascii = (b) => String.fromCharCode(...b);
+  const field = (b) => ascii(b).replace(/\0+$/, "");
+  const files = new Map();
+  let off = 0;
+  for (; off + 512 <= tar.length; ) {
     const header = tar.subarray(off, off + 512);
-    if (header.every((b) => b === 0)) break;
-    const size = parseInt(text(header.subarray(124, 136)).trim(), 8);
-    if (!(size >= 0) || off + 512 + size > tar.length) throw new Error("bad tar entry");
-    files[text(header.subarray(0, 100))] = tar.subarray(off + 512, off + 512 + size);
+    if (header.every((x) => x === 0)) break;
+    if (header[156] !== 0x30 || ascii(header.subarray(257, 265)) !== "ustar\x0000") bad("unsupported tar entry");
+    if (!header.subarray(345, 500).every((x) => x === 0)) bad("tar prefix");
+    const name = field(header.subarray(0, 100));
+    const octal = field(header.subarray(124, 136)).trim();
+    if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(name) || !/^[0-7]+$/.test(octal)) bad("bad tar entry");
+    const size = parseInt(octal, 8);
+    if (off + 512 + size > tar.length) bad("truncated tar entry");
+    if (files.has(name)) bad("duplicate tar entry");
+    files.set(name, tar.subarray(off + 512, off + 512 + size));
     off += 512 + Math.ceil(size / 512) * 512;
   }
+  if (off + 1024 > tar.length || !tar.subarray(off).every((x) => x === 0)) bad("bad tar end");
   return files;
 }
 
@@ -121,19 +137,20 @@ window.addEventListener("hashchange", () => location.reload());
   if (!secret) return fail("This image is encrypted, and the link is missing its key (the part after #k=). Ask for the full link.");
   if (!crypto.subtle) return fail("This browser can't decrypt images here (WebCrypto is unavailable).");
 
-  let state;
+  let state, client = null;
   try {
-    const client = await FreenetClient.connect({ reconnect: false });
+    client = await FreenetClient.connect({ reconnect: false });
     state = await client.contractAt(imageKey).get();
-    client.close();
   } catch (err) {
     return fail(`Couldn't load the image: ${err.message}`);
+  } finally {
+    client?.close();
   }
   if (!state) return fail("Couldn't find this image on Freenet.");
 
   // image.sealed = "PXSEALv1" | nonce 12 | commit 32 | ciphertext + tag
   let meta;
-  try { meta = readArchive(state)["image.sealed"]; } catch { meta = null; }
+  try { meta = readArchive(state).get("image.sealed"); } catch { meta = null; }
   if (!meta || meta.length < 52 + 16 || new TextDecoder().decode(meta.subarray(0, 8)) !== "PXSEALv1") return fail("This isn't an encrypted Pixie image.");
 
   const keys = await deriveKeys(secret);
@@ -149,10 +166,14 @@ window.addEventListener("hashchange", () => location.reload());
   }
 
   // [u32 BE inner length][inner JSON][image][zero padding]
-  const innerLen = new DataView(plain.buffer).getUint32(0);
-  let inner;
-  try { inner = JSON.parse(new TextDecoder().decode(plain.subarray(4, 4 + innerLen))); } catch { inner = null; }
-  const image = inner && plain.subarray(4 + innerLen, 4 + innerLen + inner.size);
+  const innerLen = plain.length >= 4 ? new DataView(plain.buffer).getUint32(0) : Infinity;
+  let inner = null;
+  if (4 + innerLen <= plain.length) {
+    try { inner = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain.subarray(4, 4 + innerLen))); } catch {}
+  }
+  const valid = inner && typeof inner === "object" && typeof inner.mime === "string" && Number.isSafeInteger(inner.size)
+    && inner.size > 0 && Number.isSafeInteger(inner.width) && Number.isSafeInteger(inner.height);
+  const image = valid ? plain.subarray(4 + innerLen, 4 + innerLen + inner.size) : null;
   if (!image || image.length !== inner.size || sniff(image) !== inner.mime) return fail("The decrypted data isn't a valid image.");
 
   $("img").src = URL.createObjectURL(new Blob([image], { type: inner.mime }));
