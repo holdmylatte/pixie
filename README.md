@@ -57,6 +57,7 @@ web/viewer.html     public image page template
 web/sealed.html     encrypted image page (the same for every encrypted image, pinned by pixie_sealed)
 tools/gen_page.zig  build step: inlines freenet.js into both viewers and the viewers into the uploader,
                     and generates `sealed_viewer` (the pinned page and its hash) for pixie_sealed
+assets/logo.svg     the logo (a pixie whose body is the ✦ sparkle); assets/icon.svg: square tab icon
 build.zig           3 contracts + delegate + gen step + addWebApp + tests
 ```
 

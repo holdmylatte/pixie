@@ -135,6 +135,12 @@ through `{{views_code}}`.
   freenet.js changes new public images' bytes, hence keys. Old links keep working.
 - **Changing `src/uploads.zig` orphans users' upload lists.**
 - The encrypted viewer reloads on `hashchange` (a new key in the same tab).
+- **Tab icon and title belong to the node's shell page.** The uploader sets them by
+  posting `{ __freenet_shell__: true, type: "favicon", href }` (and `type: "title"`)
+  to `window.parent`. The shell accepts only `data:`/`https:` icons, and its CSP
+  allows only `data:` images, so the icon is an inline SVG data URL (`PIXIE_ICON`).
+  The viewers don't set one: that would change new image keys, and for the pinned
+  encrypted viewer the contract too.
 - **Don't subscribe from pages to contracts that change** (like the counter). A
   subscription outlives the page on the node, so every reload leaves a dead
   subscriber, and each later update logs "Failed to send update notification to

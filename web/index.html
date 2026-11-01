@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pixie · share images on Freenet</title>
 <style>
-  :root { color-scheme: light dark; --accent: #b65cf0; --accent-ink: #fff; --line: color-mix(in srgb, CanvasText 15%, transparent);
+  :root { color-scheme: light dark; --accent: #b65cf0; --logo: #9b3fe0; --logo-soft: #d6aefb; --accent-ink: #fff; --line: color-mix(in srgb, CanvasText 15%, transparent);
           --soft: color-mix(in srgb, CanvasText 5%, transparent); --muted: color-mix(in srgb, CanvasText 65%, transparent); }
   * { box-sizing: border-box; }
   body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
   main { max-width: 760px; margin: 0 auto; padding: 2rem 1.25rem 4rem; display: grid; gap: 1.5rem; }
-  header h1 { margin: 0; font-size: 2rem; letter-spacing: -.02em; }
-  header h1 span { color: var(--accent); }
+  header h1 { margin: 0; font-size: 2rem; letter-spacing: -.02em; display: flex; align-items: center; gap: .35rem; }
+  header h1 .logo { width: 2.75rem; height: 2.75rem; flex: none; }
   header p { margin: .25rem 0 0; color: var(--muted); }
   h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
   button { font: inherit; font-weight: 600; padding: .5rem 1rem; border: 1px solid var(--line); border-radius: .5rem;
@@ -25,7 +25,16 @@
   #drop p { margin: .25rem 0; }
   .hint { color: var(--muted); font-size: .875rem; }
   .options { display: grid; gap: .5rem; }
-  .opt { display: flex; gap: .5rem; align-items: baseline; font-size: .9rem; }
+  .opt { display: flex; gap: .75rem; align-items: flex-start; font-size: .9rem; cursor: pointer; }
+  /* switches, in the logo's colors (assets/logo.svg) */
+  .switch { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 2.5rem; height: 1.45rem; margin: 0;
+            border-radius: 999px; background: color-mix(in srgb, CanvasText 22%, transparent); cursor: pointer; transition: background .15s; }
+  .switch::before { content: ""; position: absolute; top: .15rem; left: .15rem; width: 1.15rem; height: 1.15rem; border-radius: 50%;
+                    background: #fff; box-shadow: 0 1px 3px #0005; transition: transform .15s; }
+  .switch:checked { background: var(--logo); }
+  .switch:checked::before { transform: translateX(1.05rem); }
+  .switch:focus-visible { outline: 2px solid var(--logo-soft); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .switch, .switch::before { transition: none; } }
   #preview { display: grid; gap: 1rem; justify-items: center; }
   #preview canvas { max-width: 100%; border-radius: .5rem; }
   .row { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: center; }
@@ -51,20 +60,20 @@
 <body>
 <main>
   <header>
-    <h1>Pixie<span>✦</span></h1>
+    <h1><svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg>Pixie</h1>
     <p>Share images on Freenet: public with a page and a raw image link, or encrypted so only people with the link can see them.</p>
   </header>
 
   <section id="drop" tabindex="0" role="button" aria-label="Choose an image">
     <p><strong>Drop an image here</strong>, paste one, or click to choose</p>
-    <p class="hint">Compressed to WebP by default (longest side up to 2048 px, about 1 MB). Location and camera data is removed.</p>
+    <p class="hint" id="drop-hint"></p>
     <input type="file" id="file" accept="image/*" hidden>
   </section>
 
   <div class="options">
-    <label class="opt"><input type="checkbox" id="encrypt">
+    <label class="opt"><input type="checkbox" class="switch" role="switch" id="encrypt">
       <span><strong>Encrypt.</strong> Only people with the link can see the image. No raw image link, no view counter.</span></label>
-    <label class="opt"><input type="checkbox" id="original">
+    <label class="opt"><input type="checkbox" class="switch" role="switch" id="original">
       <span>Keep the original file. No compression, and any metadata in the file (such as location) is shared too.</span></label>
   </div>
 
@@ -605,6 +614,23 @@ async function refreshUploads() {
   })();
 }
 
+// ---- tab icon ----
+
+// The browser tab belongs to the node's shell page, not to this iframe, so ask
+// the shell to show Pixie's icon. It accepts only data: and https: icons, and its
+// CSP allows only data: images. Opened outside the shell, set it directly.
+const PIXIE_ICON = "data:image/svg+xml," + encodeURIComponent( // assets/icon.svg
+  "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='#9b3fe0'/><g transform='translate(32 33) scale(0.86) translate(-32 -33)'><path fill='#fff' fill-opacity='.72' d='M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z'/><circle fill='#fff' cx='32' cy='14.5' r='6'/><path fill='#fff' d='M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z'/></g></svg>");
+if (window.parent !== window) {
+  window.parent.postMessage({ __freenet_shell__: true, type: "favicon", href: PIXIE_ICON }, "*");
+  window.parent.postMessage({ __freenet_shell__: true, type: "title", title: document.title }, "*");
+} else {
+  const link = document.createElement("link");
+  link.rel = "icon";
+  link.href = PIXIE_ICON;
+  document.head.append(link);
+}
+
 // ---- wiring ----
 
 $("drop").onclick = () => $("file").click();
@@ -617,7 +643,14 @@ document.onpaste = (e) => {
   const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
   if (file) { e.preventDefault(); choose(file); }
 };
-$("original").onchange = () => { if (lastFile && !$("preview").hidden) choose(lastFile); };
+// The drop area says what will happen to the file, so it follows "Keep the original file".
+function updateDropHint() {
+  $("drop-hint").textContent = $("original").checked
+    ? `Uploaded as it is (up to ${PIXIE_MAX_IMAGE / 1024 / 1024} MB: WebP, PNG, JPEG, GIF or AVIF). Any metadata in the file, such as location, is kept and shared.`
+    : "Compressed to WebP by default (longest side up to 2048 px, about 1 MB). Location and camera data is removed.";
+}
+updateDropHint();
+$("original").onchange = () => { updateDropHint(); if (lastFile && !$("preview").hidden) choose(lastFile); };
 $("encrypt").onchange = () => { $("upload").textContent = $("encrypt").checked ? "Encrypt and share" : "Share on Freenet"; };
 $("upload").onclick = share;
 $("cancel").onclick = () => { $("preview").hidden = true; prepared = null; setStatus(client ? "Ready." : ""); $("file").click(); };
