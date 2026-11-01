@@ -26,6 +26,7 @@
 
 const std = @import("std");
 const freenet = @import("freenet");
+const addressed = @import("addressed.zig");
 const archive = @import("archive.zig");
 const common = @import("common.zig");
 
@@ -100,7 +101,7 @@ pub fn parse(gpa: std.mem.Allocator, state: []const u8) Error!Image {
 /// Valid only for the state the parameters hash to, and only if `parse` accepts it.
 pub fn validateState(c: *freenet.Contract, state: []const u8, related: freenet.RelatedContracts) !freenet.ValidateResult {
     if (state.len > max_state) return .invalid; // before hashing megabytes
-    switch (try freenet.WebContainer.validateState(c, state, related)) {
+    switch (try addressed.validateState(c, state, related)) {
         .valid => {},
         else => return .invalid,
     }
@@ -111,23 +112,23 @@ pub fn validateState(c: *freenet.Contract, state: []const u8, related: freenet.R
     return .valid;
 }
 
-// An image never changes, so syncing works exactly like the library's
-// content-addressed web container: only the one hashed state is accepted,
-// the summary is the hash, and a delta is empty or the whole state.
+// An image never changes, so syncing is content-addressed (see addressed.zig):
+// only the one hashed state is accepted, the summary is the hash, and a delta
+// is empty or the whole state.
 
-/// Accepts only the hashed state itself (see `WebContainer.updateState`).
+/// Accepts only the hashed state itself (see `addressed.updateState`).
 pub fn updateState(c: *freenet.Contract, state: []const u8, updates: *freenet.Updates) !freenet.UpdateResult {
-    return freenet.WebContainer.updateState(c, state, updates);
+    return addressed.updateState(c, state, updates);
 }
 
 /// The state's hash.
 pub fn summarizeState(c: *freenet.Contract, state: []const u8) ![]const u8 {
-    return freenet.WebContainer.summarizeState(c, state);
+    return addressed.summarizeState(c, state);
 }
 
 /// Nothing for an in-sync peer, otherwise the whole state.
 pub fn getStateDelta(c: *freenet.Contract, state: []const u8, summary: []const u8) ![]const u8 {
-    return freenet.WebContainer.getStateDelta(c, state, summary);
+    return addressed.getStateDelta(c, state, summary);
 }
 
 // ---- tests ----------------------------------------------------------------
@@ -138,6 +139,10 @@ test {
 }
 
 const t = freenet.testing;
+
+test {
+    _ = addressed; // run its tests too
+}
 const testing = std.testing;
 
 /// The smallest thing that passes for a WebP file (24 bytes).

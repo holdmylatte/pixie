@@ -45,10 +45,10 @@ Built with [freenet-zig](../freenet-zig).
   WebP), longest side up to 2048 px, aiming for about 1 MB, with EXIF (such as GPS)
   stripped. "Keep the original" uploads the file unchanged; GIFs stay as they are.
 - **Your uploads:** a delegate (`src/uploads.zig`) keeps the list on your own
-  node, including the keys of encrypted images. Each Pixie build has its own
-  list: the node attests which app is asking, and the delegate only shows an app
-  the entries it stored. Other Freenet apps can't read your keys. "Export list"
-  and "Import list" move a list to another Pixie build by copy and paste (the
+  node, including the keys of encrypted images. It answers only Pixie itself:
+  the node attests which app is asking, and the delegate was built knowing
+  Pixie's id. Other Freenet apps can't read your keys. "Export list" and "Import
+  list" move a list to a Pixie signed with another key by copy and paste (the
   exported text contains the keys, so keep it private).
 - **Uploads are saved to the list before they are sent,** marked "not
   confirmed" until the node accepts them, so an encrypted image's key isn't lost
@@ -77,15 +77,19 @@ Requires Zig 0.17, with `freenet-zig` next to this folder (`build.zig.zon`
 points at `../freenet-zig`).
 
 ```sh
-zig build test   # contract, delegate and gen-tool tests, Wasm ABI checks
-zig build        # zig-out/site/ (the uploader, publishable) and zig-out/bin/*.wasm
+fdev website init pixie   # once per machine: the key that signs the uploader (keep it private)
+zig build test            # contract, delegate and gen-tool tests, Wasm ABI checks
+zig build                 # zig-out/site/ (the uploader, publishable) and zig-out/bin/*.wasm
 ```
+
+The key's name, `pixie`, is in `build.zig`; the key itself lives in your freenet
+config directory (see freenet-zig's docs), not in the project.
 
 ## Run on a local node
 
 ```sh
 freenet local    # macOS app users: /Applications/Freenet.app/Contents/MacOS/freenet-bin local --ws-api-port 7510
-fdev publish --code zig-out/bin/web_container.wasm --parameters zig-out/site/params.bin \
+fdev publish --code zig-out/site/web_container.wasm --parameters zig-out/site/params.bin \
   contract --state zig-out/site/state.bin    # add --port 7510 after `fdev` if you used 7510
 cat zig-out/site/site.txt                     # open the local URL it prints
 ```
@@ -118,9 +122,12 @@ and creates one instance per image (plus a counter for public ones).
 - Rebuilding a contract changes its code, so new uploads get different keys
   (old links keep working). That includes any change to `web/sealed.html` or to
   freenet.js, because the encrypted viewer is pinned inside `pixie_sealed`.
-- **Each Pixie build starts with an empty list** (a new build is a new app to the
-  node). Use "Export list" in the old one and "Import list" in the new one.
-  Changing the uploads delegate itself orphans every list.
+- **Your list belongs to Pixie's signing key.** Builds signed with the same key
+  keep the list and the same address; a Pixie signed with another key starts
+  empty (use "Export list" and "Import list"). Changing the uploads delegate itself
+  orphans every list. Lose the key and you can't update your Pixie.
+- Building with another Zig version changes the uploader's address (the web
+  container is compiled by it), which starts an empty list too.
 - Each request waits at most 30 s for the node (freenet.js's timeout).
 
 ## For other apps (River and friends)

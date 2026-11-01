@@ -14,7 +14,8 @@ merges, byte-exact wire formats.
 src/image.zig       pixie_image: public image (one instance per image)
 src/sealed.zig      pixie_sealed: encrypted image + the format, Padmé, reference seal/open, test vector
 src/views.zig       pixie_views: view counter of a public image (params = the image's id)
-src/uploads.zig     uploads delegate: the user's list, one per web-app origin (= per Pixie build)
+src/uploads.zig     uploads delegate: the user's list; answers only Pixie itself (`d.requireApp()`)
+src/addressed.zig   content-addressed contract logic (params = BLAKE3(state)) shared by image.zig and sealed.zig
 src/archive.zig     tar.xz -> files, strict (only the layout Pixie writes), + the canonical writer for tests
 src/common.zig      max_image, max_page, formats, hasMagic (shared; see "Gotchas")
 web/index.html      uploader: compression, packing (tar, stored xz, state), encryption, list
@@ -28,9 +29,14 @@ build.zig           addContract x3, addDelegate, gen step, addWebApp, addTests (
 ## Commands
 
 ```sh
+fdev website init pixie   # once per machine: Pixie's signing key (build.zig names it "pixie")
 zig build test
 zig build
 ```
+
+`build.zig` gives only the key's *name*; freenet-pack finds the file in the freenet
+config directory like `fdev` does. Without the key `zig build` fails (`zig build test`
+doesn't need it).
 
 Running on a node: see README.md.
 
@@ -67,8 +73,11 @@ through `{{views_code}}`.
 ## Decisions and why
 
 - **One contract per image, whose state is a web app**, so the node serves
-  viewer and raw file directly. Content-addressed and immutable; the image
-  contracts reuse the library web container's update/summary/delta.
+  viewer and raw file directly. Content-addressed and immutable
+  (`src/addressed.zig`: params = BLAKE3(state), only that state is accepted).
+  freenet-zig's web container used to do this; it is now a *signed, updatable*
+  site contract (used for Pixie's own uploader page, not for images), so Pixie
+  carries the content-addressed logic itself.
 - **Separate contract for encrypted images.** pixie_image's guarantee ("this is
   a checked image") can't hold for ciphertext, so the two must be
   distinguishable by code hash.
@@ -107,13 +116,15 @@ through `{{views_code}}`.
   page is filled in per image).
 - **No counter, no requests besides its own GET, on encrypted images** (the
   user's requirement). The public viewer's counter uses anonymous random tokens.
-- **One list per origin** (the attested web-app contract id): entries are stored
-  under `<hex origin>:up:<key>` / `<hex origin>:sk:<key>`, and each app sees only
-  its own. Otherwise any Freenet app could ask the uploads delegate for the list
-  and get every key. Requests from anything but a web app are refused. The cost:
-  a new Pixie build (new id) starts with an empty list, so the uploader has
-  "Export list" / "Import list" (`{"pixie_uploads":1,"items":[{key,secret?,info}]}`,
-  validated on import).
+- **The list answers only Pixie itself** (`d.requireApp()`): freenet-pack sets the
+  delegate's parameters to Pixie's app id (the contract id of the signed uploader
+  site) and the node attests the sender's id, so no other Freenet app can ask for
+  the list and get every key. Entries are stored as `up:<key>` / `sk:<key>`. (It used
+  to be one namespace per asking origin, because the old content-addressed
+  container gave every Pixie build a new id.) Pixie's id now comes from its signing
+  key, so builds signed with the same key share the list. A different key, or an
+  older Pixie, has its own: "Export list" / "Import list"
+  (`{"pixie_uploads":1,"items":[{key,secret?,info}]}`, validated on import) move it.
 - **The uploader saves an entry before the PUT**, with `"p":1` (pending), and
   re-saves it without `p` once the node accepts. On a timeout or a dropped
   connection the entry stays (the PUT may still complete); on a definite error it
@@ -158,8 +169,13 @@ through `{{views_code}}`.
 - **Changing a contract file changes every future key of that kind** (also
   library changes it uses and Zig upgrades); changing `web/viewer.html` or
   freenet.js changes new public images' bytes, hence keys. Old links keep working.
-- **Changing `src/uploads.zig` orphans users' upload lists** (all builds), and
-  any change to the uploader page makes a new build with its own, empty list.
+- **Changing `src/uploads.zig` orphans users' upload lists** (the delegate's key is
+  its code hash plus Pixie's id). Changing the uploader page does not: Pixie's id is
+  the same for every build signed with the same key. Losing the signing key means
+  no more updates to the uploader site; keep it backed up.
+- **Pixie's id also depends on the compiled web container**, so a different Zig
+  version gives a different id (and an empty list). Keep one toolchain, or publish
+  from a stored `zig-out/site/web_container.wasm`.
 - The encrypted viewer reloads on `hashchange` (a new key in the same tab).
 - **Tab icon and title belong to the node's shell page.** The uploader sets them by
   posting `{ __freenet_shell__: true, type: "favicon", href }` (and `type: "title"`)
@@ -187,7 +203,15 @@ through `{{views_code}}`.
 
 ## Verification status (keep honest)
 
-- **Zig: not compiled yet.** Written without a Zig toolchain (no network in the
+- **freenet-zig update (signed web container).** Not compiled or run: the changes
+  are `src/addressed.zig` (the old container logic, with its tests), the uploads
+  delegate on `requireApp` with new tests, `addTests`/`addWebApp(.signing_key)` in
+  build.zig, the pages reading `blake3`, `base58Decode`, `bytesToHex`, `concatBytes`
+  and `hexToBytes` from `FreenetClient.util`, and `freenet.testing.ContractError`
+  in views.zig. Everything pinned (sealed viewer hash, so pixie_sealed's key; the
+  public viewer) changes with the new freenet.js, so keys of new images differ
+  from before. Old links keep working. Run on a live node: not yet.
+- **Zig: not compiled yet (older notes).** Written without a Zig toolchain (no network in the
   agent environment), following the 0.17 patterns freenet-zig uses. New APIs
   not used by the library yet: `std.json.parseFromSliceLeaky`,
   `std.crypto.kdf.hkdf.HkdfSha256`, `std.crypto.aead.aes_gcm.Aes256Gcm`,

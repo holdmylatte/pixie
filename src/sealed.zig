@@ -36,6 +36,7 @@
 
 const std = @import("std");
 const freenet = @import("freenet");
+const addressed = @import("addressed.zig");
 const archive = @import("archive.zig");
 const common = @import("common.zig");
 /// The pinned viewer page: `blake3` and `page` (generated at build time).
@@ -97,7 +98,7 @@ pub fn parseSealed(blob: []const u8) error{InvalidImage}!Parts {
 /// well-formed `image.sealed` (padded length, within the limit).
 pub fn validateState(c: *freenet.Contract, state: []const u8, related: freenet.RelatedContracts) !freenet.ValidateResult {
     if (state.len > max_state) return .invalid;
-    switch (try freenet.WebContainer.validateState(c, state, related)) {
+    switch (try addressed.validateState(c, state, related)) {
         .valid => {},
         else => return .invalid,
     }
@@ -115,21 +116,21 @@ pub fn validateState(c: *freenet.Contract, state: []const u8, related: freenet.R
     return .valid;
 }
 
-// Immutable and content-addressed: sync exactly like the web container.
+// Immutable and content-addressed: see addressed.zig.
 
 /// Accepts only the hashed state itself.
 pub fn updateState(c: *freenet.Contract, state: []const u8, updates: *freenet.Updates) !freenet.UpdateResult {
-    return freenet.WebContainer.updateState(c, state, updates);
+    return addressed.updateState(c, state, updates);
 }
 
 /// The state's hash.
 pub fn summarizeState(c: *freenet.Contract, state: []const u8) ![]const u8 {
-    return freenet.WebContainer.summarizeState(c, state);
+    return addressed.summarizeState(c, state);
 }
 
 /// Nothing for an in-sync peer, otherwise the whole state.
 pub fn getStateDelta(c: *freenet.Contract, state: []const u8, summary: []const u8) ![]const u8 {
-    return freenet.WebContainer.getStateDelta(c, state, summary);
+    return addressed.getStateDelta(c, state, summary);
 }
 
 // ---- encryption (reference implementation; the browser uses WebCrypto) ----

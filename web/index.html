@@ -161,6 +161,7 @@
 <script src="freenet.js"></script>
 <script>
 "use strict";
+const { blake3, base58Decode, bytesToHex } = FreenetClient.util;
 
 // ---- packing: builds image states (keep in sync with src/image.zig and src/sealed.zig) ----
 
@@ -514,7 +515,7 @@ async function choose(file) {
   }
 }
 
-/** Saves an entry to this Pixie build's list. Returns whether it worked. */
+/** Saves an entry to Pixie's list. Returns whether it worked. */
 async function saveUpload(key, secret, info) {
   if (!uploads) return false;
   try { await uploads.sendText(`add ${key} ${secret ?? "-"} ${JSON.stringify(info)}`); return true; }
@@ -698,7 +699,7 @@ function cleanInfo(x) {
   return info;
 }
 
-/** Validated entries of this Pixie build's list ("<key> <secret|-> <info>"), newest first. */
+/** Validated entries of Pixie's list ("<key> <secret|-> <info>"), newest first. */
 async function listUploads() {
   return (await uploads.sendText("list")).map((line) => {
     const [key, secret, ...rest] = line.split(" ");
@@ -788,8 +789,9 @@ async function refreshUploads() {
 }
 
 // ---- export / import ----
-// Each Pixie build has its own list (the delegate keys it by the page's id), so
-// a new build starts empty. These move a list over by copy and paste.
+// The list belongs to Pixie's id, which comes from its signing key, so builds
+// signed with the same key share it. These move a list to another key (or an
+// older Pixie) by copy and paste.
 
 function openTransfer(mode, text = "") {
   $("transfer").hidden = false;

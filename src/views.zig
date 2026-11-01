@@ -180,12 +180,12 @@ test "the cap keeps the lowest tokens, in any order" {
 
 test "bad deltas are rejected" {
     const res = try t.update(@This(), &image_id, empty, &.{.{ .delta = "odd" }});
-    try testing.expectEqual(freenet.contract.ContractError.invalid_delta, res.err);
+    try testing.expectEqual(freenet.testing.ContractError.invalid_delta, res.err);
     // more tokens than a counter can hold, in one delta
     const too_many = try freenet.abi.allocator.alloc(u8, 8 * (max_tokens + 1));
     @memset(too_many, 1);
     const res_many = try t.update(@This(), &image_id, empty, &.{.{ .delta = too_many }});
-    try testing.expectEqual(freenet.contract.ContractError.invalid_delta, res_many.err);
+    try testing.expectEqual(freenet.testing.ContractError.invalid_delta, res_many.err);
 }
 
 test "sync: in-sync peers get nothing, others get every token" {

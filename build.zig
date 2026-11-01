@@ -49,21 +49,23 @@ pub fn build(b: *std.Build) void {
     const sealed_viewer = b.createModule(.{ .root_source_file = gen_page.addOutputFileArg2("sealed_viewer.zig", .{}) });
     sealed.root_module.addImport("sealed_viewer", sealed_viewer);
 
-    // Its own contract is the library's web container.
+    // Its own contract is the library's web container: a site signed by the
+    // key `fdev website init pixie` made. That gives Pixie an id that stays the
+    // same across builds, which the uploads delegate checks (`requireApp`).
     const app = freenet.addWebApp(b, dep, .{
         .page = page,
+        .signing_key = "pixie",
         .delegates = &.{uploads},
         .contracts = &.{ image, sealed, views },
     });
     b.getInstallStep().dependOn(app.install);
 
-    const tests = freenet.addTests(b, dep, .{
+    const test_step = b.step("test", "Run unit tests and Wasm ABI checks");
+    freenet.addTests(b, dep, test_step, .{
         .sources = &.{ b.path("src/image.zig"), b.path("src/views.zig"), b.path("src/uploads.zig") },
         .delegates = &.{uploads},
         .contracts = &.{ image, sealed, views, app.contract },
     });
-    const test_step = b.step("test", "Run unit tests and Wasm ABI checks");
-    test_step.dependOn(tests);
     // sealed.zig also needs the generated `sealed_viewer`, which addTests can't add.
     const sealed_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/sealed.zig"),

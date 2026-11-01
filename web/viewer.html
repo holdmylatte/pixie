@@ -32,6 +32,7 @@
 <script src="pixie:freenet.js"></script>
 <script>
 "use strict";
+const { blake3, concatBytes, hexToBytes, base58Decode } = FreenetClient.util;
 
 // Works without JavaScript too: the image and its link are plain HTML.
 
