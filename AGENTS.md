@@ -135,6 +135,11 @@ through `{{views_code}}`.
   freenet.js changes new public images' bytes, hence keys. Old links keep working.
 - **Changing `src/uploads.zig` orphans users' upload lists.**
 - The encrypted viewer reloads on `hashchange` (a new key in the same tab).
+- **Don't subscribe from pages to contracts that change** (like the counter). A
+  subscription outlives the page on the node, so every reload leaves a dead
+  subscriber, and each later update logs "Failed to send update notification to
+  client (channel closed)". The public viewer reads the count once. The
+  uploader's keep-alive subscriptions are to images, which never change.
 - **Editing web/sealed.html, or a freenet.js change in the library, changes the
   pinned hash, so pixie_sealed's code, so every future encrypted key.** Old
   encrypted links keep working under the old contract code.

@@ -57,22 +57,25 @@ const MAX_VIEWS = 10000;             // max_tokens in src/views.zig
 
 // One view = one random 8-byte token added to this image's counter
 // (contract id = BLAKE3(views code hash || this image's id)). The token says
-// nothing about who viewed.
+// nothing about who viewed. The count is read once, not subscribed to: a
+// subscription outlives the page on the node, so every reload would leave a
+// dead subscriber behind ("Failed to send update notification" in the log).
 async function countView(imageKey) {
   if (!/^[0-9a-f]{64}$/.test(VIEWS_CODE)) return;
-  const client = await FreenetClient.connect();
-  const counter = client.contractAt(blake3(concatBytes(hexToBytes(VIEWS_CODE), base58Decode(imageKey))), VIEWS_CODE);
-  if ((await counter.get()) === null) return; // this image has no counter
-  await counter.update(crypto.getRandomValues(new Uint8Array(8)));
-  const show = (state) => {
+  const client = await FreenetClient.connect({ reconnect: false });
+  try {
+    const counter = client.contractAt(blake3(concatBytes(hexToBytes(VIEWS_CODE), base58Decode(imageKey))), VIEWS_CODE);
+    if ((await counter.get()) === null) return; // this image has no counter
+    await counter.update(crypto.getRandomValues(new Uint8Array(8)));
+    const state = await counter.get();
     if (!state) return;
     const n = Math.max(0, Math.floor((state.length - 8) / 8));
     const el = document.getElementById("views");
     el.textContent = ` · ${n >= MAX_VIEWS ? `${MAX_VIEWS.toLocaleString()}+` : n.toLocaleString()} ${n === 1 ? "view" : "views"}`;
     el.hidden = false;
-  };
-  show(await counter.get());
-  await counter.subscribe(async () => show(await counter.get()));
+  } finally {
+    client.close(); // nothing else to do on the network
+  }
 }
 </script>
 </body>
