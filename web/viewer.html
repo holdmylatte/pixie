@@ -27,7 +27,7 @@
     <span>Page</span><input id="page" readonly><button data-copy="page">Copy</button>
     <span>Raw image</span><input id="raw" readonly><button data-copy="raw">Copy</button>
   </div>
-  {{back}}
+  <p class="meta"><a href="/v1/contract/web/{{pixie_app}}/">Share your own images with Pixie</a></p>
 </main>
 <script src="pixie:freenet.js"></script>
 <script>
@@ -36,7 +36,7 @@ const { blake3, concatBytes, hexToBytes, base58Decode } = FreenetClient.util;
 
 // Works without JavaScript too: the image and its link are plain HTML.
 
-const VIEWS_CODE = "{{views_code}}"; // code hash of the pixie_views contract
+const VIEWS_CODE = "{{views_code}}"; // code hash of the pixie_views contract (filled in at build time)
 const MAX_VIEWS = 10000;             // max_tokens in src/views.zig
 
 (function () {

@@ -9,6 +9,8 @@
 //!     metadata  {"pixie":1,"file":"image.webp","mime":"image/webp","width":W,"height":H,"size":N}
 //!     archive   exactly two files: index.html (the viewer) and `file` (N bytes),
 //!               in the strict stored-xz/ustar form archive.zig accepts
+//!     index.html  the public viewer (web/viewer.html, `public_viewer`) with this
+//!               image's values filled in: byte for byte what `renderViewer` gives
 //!
 //! Like the library's web container it is content-addressed: parameters =
 //! BLAKE3(state), so an image can never be changed or replaced. On top of
@@ -18,6 +20,10 @@
 //! that, which is what lets other apps, such as River, show Pixie images
 //! inline. Width and height are what the uploader measured; they are not
 //! checked by decoding.
+//!
+//! The page is pinned too: anyone opening a pixie_image link runs the one
+//! viewer built from web/viewer.html, never a page an uploader wrote (which
+//! could pose as Pixie, phish for the upload list, or report who opened it).
 //!
 //! Every change to this file (or to the library code it uses, or the Zig
 //! version) changes the contract's code hash and therefore every new image
@@ -29,6 +35,8 @@ const freenet = @import("freenet");
 const addressed = @import("addressed.zig");
 const archive = @import("archive.zig");
 const common = @import("common.zig");
+/// The public viewer template: `template` (generated at build time).
+const public_viewer = @import("public_viewer");
 
 comptime {
     freenet.exportContract(@This());
@@ -43,7 +51,7 @@ pub const max_metadata = 1024;
 /// Largest state: image + page + room for tar/xz framing and metadata.
 pub const max_state = max_image + max_page + (64 << 10);
 /// Largest width or height accepted in the metadata.
-pub const max_side = 16384;
+pub const max_side = common.max_side;
 
 /// The metadata JSON. All fields are required; unknown fields are rejected.
 pub const Metadata = struct {
@@ -94,8 +102,49 @@ pub fn parse(gpa: std.mem.Allocator, state: []const u8) Error!Image {
     if (page.data.len > max_page) return error.InvalidImage;
     if (image.data.len != meta.size) return error.InvalidImage;
     if (!common.hasMagic(meta.mime, image.data)) return error.InvalidImage;
+    if (!std.mem.eql(u8, page.data, try renderViewer(gpa, meta))) return error.InvalidImage; // not the pinned viewer
 
     return .{ .metadata = meta, .page = page.data, .image = image.data };
+}
+
+/// The viewer page for an image: the pinned template with `{{file}}`,
+/// `{{width}}`, `{{height}}`, `{{size}}` and `{{kind}}` filled in from `meta`,
+/// exactly as the uploader's `pixieFill` does it.
+pub fn renderViewer(gpa: std.mem.Allocator, meta: Metadata) Error![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var rest: []const u8 = public_viewer.template;
+    while (std.mem.indexOf(u8, rest, "{{")) |start| {
+        try out.appendSlice(gpa, rest[0..start]);
+        const after = rest[start + 2 ..];
+        const len = std.mem.indexOf(u8, after, "}}") orelse return error.InvalidImage;
+        const name = after[0..len];
+        const value = if (std.mem.eql(u8, name, "file"))
+            meta.file
+        else if (std.mem.eql(u8, name, "width"))
+            try gpa.print("{d}", .{meta.width})
+        else if (std.mem.eql(u8, name, "height"))
+            try gpa.print("{d}", .{meta.height})
+        else if (std.mem.eql(u8, name, "size"))
+            try sizeText(gpa, meta.size)
+        else if (std.mem.eql(u8, name, "kind"))
+            try std.ascii.allocUpperString(gpa, meta.file["image.".len..])
+        else
+            return error.InvalidImage; // tools/gen_page.zig allows no others
+        try out.appendSlice(gpa, value);
+        rest = after[len + 2 ..];
+    }
+    try out.appendSlice(gpa, rest);
+    return out.items;
+}
+
+/// A size as the uploader's `pixieSize` writes it: "N bytes", "N KB"
+/// (`Math.round(n / 1024)`) or "N.N MB" (`(n / 2^20).toFixed(1)`). Both divide
+/// exactly in binary, so these integer forms round the same way (halves up).
+pub fn sizeText(gpa: std.mem.Allocator, n: u64) error{OutOfMemory}![]u8 {
+    if (n < 1024) return gpa.print("{d} bytes", .{n});
+    if (n < 1 << 20) return gpa.print("{d} KB", .{(n + 512) / 1024});
+    const tenths = (n * 10 + (1 << 19)) >> 20;
+    return gpa.print("{d}.{d} MB", .{ tenths / 10, tenths % 10 });
 }
 
 /// Valid only for the state the parameters hash to, and only if `parse` accepts it.
@@ -150,7 +199,6 @@ const fake_webp = "RIFF\x10\x00\x00\x00WEBPVP8 \x04\x00\x00\x00abcd";
 const fake_png = "\x89PNG\r\n\x1a\n" ++ "rest of a png";
 /// Same length as `fake_webp`, but a PNG signature.
 const not_webp = "\x89PNG\r\n\x1a\n" ++ "0123456789abcdef";
-const viewer = "<!doctype html><img src=\"image.webp\">";
 
 fn metaJson(gpa: std.mem.Allocator, file: []const u8, mime: []const u8, size: usize) ![]const u8 {
     return gpa.print("{{\"pixie\":1,\"file\":\"{s}\",\"mime\":\"{s}\",\"width\":2,\"height\":3,\"size\":{d}}}", .{ file, mime, size });
@@ -160,10 +208,15 @@ fn makeState(gpa: std.mem.Allocator, metadata: []const u8, files: []const archiv
     return freenet.webapp.buildState(gpa, metadata, try archive.pack(gpa, files));
 }
 
+/// The pinned viewer page for an image with metaJson's values.
+fn viewerFor(gpa: std.mem.Allocator, file: []const u8, mime: []const u8, size: usize) ![]u8 {
+    return renderViewer(gpa, .{ .pixie = 1, .file = file, .mime = mime, .width = 2, .height = 3, .size = size });
+}
+
 /// A valid image state with the given parts.
 fn imageState(gpa: std.mem.Allocator, file: []const u8, mime: []const u8, data: []const u8) ![]u8 {
     return makeState(gpa, try metaJson(gpa, file, mime, data.len), &.{
-        .{ .name = "index.html", .data = viewer },
+        .{ .name = "index.html", .data = try viewerFor(gpa, file, mime, data.len) },
         .{ .name = file, .data = data },
     });
 }
@@ -183,7 +236,7 @@ test "a well-formed image is valid, and parse returns its parts" {
     const img = try parse(a, s);
     try testing.expectEqualStrings("image.webp", img.metadata.file);
     try testing.expectEqual(@as(u32, 2), img.metadata.width);
-    try testing.expectEqualStrings(viewer, img.page);
+    try testing.expectEqualStrings(try viewerFor(a, "image.webp", "image/webp", fake_webp.len), img.page);
     try testing.expectEqualSlices(u8, fake_webp, img.image);
 
     try expectValidity(.valid, try imageState(a, "image.png", "image/png", fake_png));
@@ -202,7 +255,7 @@ test "metadata must describe the image exactly" {
     defer arena.deinit();
     const a = arena.allocator();
     const files: []const archive.File = &.{
-        .{ .name = "index.html", .data = viewer },
+        .{ .name = "index.html", .data = try viewerFor(a, "image.webp", "image/webp", fake_webp.len) },
         .{ .name = "image.webp", .data = fake_webp },
     };
     const bad = [_][]const u8{
@@ -227,7 +280,7 @@ test "the archive holds exactly the page and the image" {
     defer arena.deinit();
     const a = arena.allocator();
     const m = try metaJson(a, "image.webp", "image/webp", fake_webp.len);
-    const page_file: archive.File = .{ .name = "index.html", .data = viewer };
+    const page_file: archive.File = .{ .name = "index.html", .data = try viewerFor(a, "image.webp", "image/webp", fake_webp.len) };
     const image_file: archive.File = .{ .name = "image.webp", .data = fake_webp };
     const bad = [_][]const archive.File{
         &.{image_file}, // no page
@@ -269,14 +322,49 @@ test "garbage and oversized states are invalid" {
     const meta_json = try metaJson(a, "image.webp", "image/webp", fake_webp.len);
     @memcpy(long_meta[0..meta_json.len], meta_json);
     try expectValidity(.invalid, try makeState(a, long_meta, &.{
-        .{ .name = "index.html", .data = viewer },
+        .{ .name = "index.html", .data = try viewerFor(a, "image.webp", "image/webp", fake_webp.len) },
         .{ .name = "image.webp", .data = fake_webp },
     }));
     // the same metadata at exactly max_metadata is fine
     try expectValidity(.valid, try makeState(a, long_meta[0..max_metadata], &.{
-        .{ .name = "index.html", .data = viewer },
+        .{ .name = "index.html", .data = try viewerFor(a, "image.webp", "image/webp", fake_webp.len) },
         .{ .name = "image.webp", .data = fake_webp },
     }));
+}
+
+test "the page must be the pinned viewer with this image's values" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = try metaJson(a, "image.webp", "image/webp", fake_webp.len);
+    const page = try viewerFor(a, "image.webp", "image/webp", fake_webp.len);
+    try testing.expect(std.mem.indexOf(u8, page, "{{") == null);
+    try testing.expect(std.mem.indexOf(u8, page, "src=\"image.webp\" width=\"2\" height=\"3\"") != null);
+    try testing.expect(std.mem.indexOf(u8, page, "24 bytes · WEBP") != null);
+    const image_file: archive.File = .{ .name = "image.webp", .data = fake_webp };
+    const wrong = [_][]const u8{
+        "<!doctype html><script>alert(1)</script>", // someone else's page
+        try std.mem.concat(a, u8, &.{ page, "\n" }), // one byte more
+        try viewerFor(a, "image.png", "image/png", fake_webp.len), // another image's values
+        try viewerFor(a, "image.webp", "image/webp", fake_webp.len + 1),
+    };
+    for (wrong) |w| try expectValidity(.invalid, try makeState(a, m, &.{ .{ .name = "index.html", .data = w }, image_file }));
+    try expectValidity(.valid, try makeState(a, m, &.{ .{ .name = "index.html", .data = page }, image_file }));
+}
+
+test "sizes are written like the uploader's pixieSize" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // expected values from JavaScript (JavaScriptCore), for the same n
+    const cases = [_]struct { u64, []const u8 }{
+        .{ 1, "1 bytes" },          .{ 1023, "1023 bytes" },     .{ 1024, "1 KB" },
+        .{ 1535, "1 KB" },          .{ 1536, "2 KB" },           .{ 1048063, "1023 KB" },
+        .{ 1048064, "1024 KB" },    .{ 1048575, "1024 KB" },     .{ 1048576, "1.0 MB" },
+        .{ 1101004, "1.0 MB" },     .{ 1101005, "1.1 MB" },      .{ 1572864, "1.5 MB" },
+        .{ 4194304, "4.0 MB" },     .{ 4141875, "3.9 MB" },      .{ 4141876, "4.0 MB" },
+    };
+    for (cases) |c| try testing.expectEqualStrings(c[1], try sizeText(a, c[0]));
 }
 
 test "an image can never change" {

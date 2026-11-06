@@ -41,6 +41,9 @@
 // so editing this file means a new pixie_sealed contract version.
 // It talks to nothing but this image's own contract (no counter, no tracking).
 
+const MAX_SIDE = 16384;        // common.max_side
+const MAX_IMAGE = 4 * 1024 * 1024; // common.max_image
+
 const $ = (id) => document.getElementById(id);
 const fail = (text) => { $("msg").textContent = text; $("msg").className = "error"; };
 
@@ -165,16 +168,21 @@ window.addEventListener("hashchange", () => location.reload());
     return fail("The image couldn't be decrypted: it's damaged or the key is wrong.");
   }
 
-  // [u32 BE inner length][inner JSON][image][zero padding]
+  // [u32 BE inner length][inner JSON][image][zero padding], checked exactly as
+  // src/sealed.zig's `open` does, so every reader shows the same image or none.
   const innerLen = plain.length >= 4 ? new DataView(plain.buffer).getUint32(0) : Infinity;
-  let inner = null;
+  let text = null, inner = null;
   if (4 + innerLen <= plain.length) {
-    try { inner = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain.subarray(4, 4 + innerLen))); } catch {}
+    try { text = new TextDecoder("utf-8", { fatal: true }).decode(plain.subarray(4, 4 + innerLen)); inner = JSON.parse(text); } catch {}
   }
-  const valid = inner && typeof inner === "object" && typeof inner.mime === "string" && Number.isSafeInteger(inner.size)
-    && inner.size > 0 && Number.isSafeInteger(inner.width) && Number.isSafeInteger(inner.height);
+  const side = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE;
+  const valid = inner && typeof inner === "object" && typeof inner.mime === "string" && side(inner.width) && side(inner.height)
+    && Number.isInteger(inner.size) && inner.size >= 1 && inner.size <= MAX_IMAGE
+    // the one canonical form: no other keys, no duplicates, no other spelling
+    && text === JSON.stringify({ mime: inner.mime, width: inner.width, height: inner.height, size: inner.size });
   const image = valid ? plain.subarray(4 + innerLen, 4 + innerLen + inner.size) : null;
-  if (!image || image.length !== inner.size || sniff(image) !== inner.mime) return fail("The decrypted data isn't a valid image.");
+  if (!image || image.length !== inner.size || sniff(image) !== inner.mime
+      || !plain.subarray(4 + innerLen + inner.size).every((b) => b === 0)) return fail("The decrypted data isn't a valid image.");
 
   $("img").src = URL.createObjectURL(new Blob([image], { type: inner.mime }));
   $("img").width = inner.width;

@@ -147,26 +147,26 @@ fn readStoredXz(gpa: std.mem.Allocator, xz: []const u8, max_total: usize) Error!
 // gname 297..329, devmajor 329..337, devminor 337..345, prefix 345..500.
 
 /// Regular files with plain names: no GNU long names, no pax headers, no
-/// prefix, no links, no directories. Ends with zero blocks only.
+/// prefix, no links, no directories. Every header must be byte for byte the
+/// one `canonicalHeader` writes for its name and size (mode 0644, owner 0, mtime 0, no
+/// user or group names), so no field is left for two tar readers to read
+/// differently, or for the gateway to unpack into an unreadable file. Ends with
+/// zero blocks only.
 fn readTar(gpa: std.mem.Allocator, tar_bytes: []const u8) Error![]const File {
     if (tar_bytes.len % 512 != 0) return error.InvalidArchive;
     var files: std.ArrayList(File) = .empty;
     var pos: usize = 0;
     while (pos < tar_bytes.len) {
-        const header = tar_bytes[pos..][0..512];
-        if (std.mem.allEqual(u8, header, 0)) {
+        const h = tar_bytes[pos..][0..512];
+        if (std.mem.allEqual(u8, h, 0)) {
             // end of archive: at least two zero blocks, and nothing else after
             if (tar_bytes.len - pos < 1024 or !std.mem.allEqual(u8, tar_bytes[pos..], 0)) return error.InvalidArchive;
             return files.items;
         }
-        const name = try entryName(header[0..100]);
-        if (header[156] != '0') return error.InvalidArchive; // regular file
-        if (!std.mem.eql(u8, header[257..263], "ustar\x00") or !std.mem.eql(u8, header[263..265], "00")) return error.InvalidArchive;
-        if (!std.mem.allEqual(u8, header[157..257], 0)) return error.InvalidArchive; // linkname
-        if (!std.mem.allEqual(u8, header[345..500], 0)) return error.InvalidArchive; // prefix
-        if (try octal(header[148..156]) != checksum(header)) return error.InvalidArchive;
-        const size = try octal(header[124..136]);
+        const name = try entryName(h[0..100]);
+        const size = try octal(h[124..136]);
         if (size > tar_bytes.len - pos - 512) return error.InvalidArchive;
+        if (!std.mem.eql(u8, h, &canonicalHeader(name, size))) return error.InvalidArchive;
         if (find(files.items, name) != null or files.items.len == max_files) return error.InvalidArchive;
 
         const data_start = pos + 512;
@@ -177,6 +177,26 @@ fn readTar(gpa: std.mem.Allocator, tar_bytes: []const u8) Error![]const File {
         pos = data_start + padded;
     }
     return error.InvalidArchive; // no end-of-archive blocks
+}
+
+/// The one header Pixie writes for a file (the page's `pixieTar` writes the
+/// same bytes): name, mode 0644, uid/gid 0, size, mtime 0, checksum, type '0',
+/// "ustar\x00" "00", everything else zero.
+fn canonicalHeader(name: []const u8, size: u64) [512]u8 {
+    std.debug.assert(name.len <= 100);
+    var h: [512]u8 = @splat(0);
+    @memcpy(h[0..name.len], name);
+    writeOctal(h[100..108], 0o644);
+    writeOctal(h[108..116], 0);
+    writeOctal(h[116..124], 0);
+    writeOctal(h[124..136], size);
+    writeOctal(h[136..148], 0);
+    @memset(h[148..156], ' ');
+    h[156] = '0';
+    @memcpy(h[257..263], "ustar\x00");
+    @memcpy(h[263..265], "00");
+    writeOctal(h[148..155], checksum(&h)); // 6 digits, NUL, then the space stays
+    return h;
 }
 
 /// The name field: a plain file name (letters, digits, `.`, `_`, `-`, not
@@ -220,20 +240,8 @@ fn checksum(header: *const [512]u8) u64 {
 pub fn tar(gpa: std.mem.Allocator, files: []const File) std.mem.Allocator.Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     for (files) |f| {
-        std.debug.assert(f.name.len <= 100);
-        var header: [512]u8 = @splat(0);
-        @memcpy(header[0..f.name.len], f.name);
-        writeOctal(header[100..108], 0o644);
-        writeOctal(header[108..116], 0);
-        writeOctal(header[116..124], 0);
-        writeOctal(header[124..136], f.data.len);
-        writeOctal(header[136..148], 0);
-        @memset(header[148..156], ' ');
-        header[156] = '0';
-        @memcpy(header[257..263], "ustar\x00");
-        @memcpy(header[263..265], "00");
-        writeOctal(header[148..155], checksum(&header)); // 6 digits, NUL, then the space stays
-        try out.appendSlice(gpa, &header);
+        const h = canonicalHeader(f.name, f.data.len);
+        try out.appendSlice(gpa, &h);
         try out.appendSlice(gpa, f.data);
         try out.appendNTimes(gpa, 0, (512 - f.data.len % 512) % 512);
     }
@@ -343,6 +351,25 @@ test "tar: anything but plain ustar entries is rejected" {
     const junk = try a.dupe(u8, good);
     junk[junk.len - 1] = 1;
     try expectInvalidTar(a, junk);
+    // fields only the canonical header fixes: mode 000 (the gateway would unpack
+    // an unreadable file), another owner, an mtime, user/group names, devmajor,
+    // the bytes after the prefix, a size with leading spaces
+    const Patch = struct { at: usize, bytes: []const u8 };
+    for ([_]Patch{
+        .{ .at = 100, .bytes = "0000000" },
+        .{ .at = 108, .bytes = "0001750" },
+        .{ .at = 136, .bytes = "14000000000" },
+        .{ .at = 265, .bytes = "root" },
+        .{ .at = 297, .bytes = "wheel" },
+        .{ .at = 329, .bytes = "0000001" },
+        .{ .at = 500, .bytes = "x" },
+        .{ .at = 124, .bytes = " 0000000011" },
+    }) |patch| {
+        const t = try a.dupe(u8, good);
+        @memcpy(t[patch.at..][0..patch.bytes.len], patch.bytes);
+        fixChecksum(t[0..512]);
+        try expectInvalidTar(a, t);
+    }
     // a size larger than the archive
     const big = try a.dupe(u8, good);
     writeOctal(big[124..136], 1 << 30);

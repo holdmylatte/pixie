@@ -15,5 +15,6 @@
         "assets",
         "README.md",
         "AGENTS.md",
+        "LICENSE",
     },
 }

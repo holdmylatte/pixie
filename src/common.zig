@@ -8,6 +8,8 @@ const std = @import("std");
 pub const max_image = 4 << 20;
 /// Largest viewer page (`index.html`; it inlines freenet.js, about 27 KB).
 pub const max_page = 128 << 10;
+/// Largest width or height of an image. The page's `MAX_SIDE` must match.
+pub const max_side = 16384;
 
 pub const Format = struct { file: []const u8, mime: []const u8 };
 

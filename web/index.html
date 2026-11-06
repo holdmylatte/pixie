@@ -294,18 +294,15 @@ function pixieFill(template, vars) {
 
 /**
  * Packs an encoded image into a public Pixie image state (src/image.zig).
- * `viewer`: the viewer template; `viewsCode`: the pixie_views code hash (hex);
- * `uploader`: this page's own key, for the viewer's "share your own" link.
+ * `viewer`: the viewer template. pixie_image accepts only this page with these
+ * values (its `renderViewer`), so the fill must match it byte for byte.
  */
-function pixiePack({ bytes, mime, width, height, viewer, viewsCode = "", uploader = "" }) {
+function pixiePack({ bytes, mime, width, height, viewer }) {
   const ext = PIXIE_FORMATS[mime];
   if (!ext) throw new Error(`Pixie can't store ${mime} images`);
   if (bytes.length === 0 || bytes.length > PIXIE_MAX_IMAGE) throw new Error(`images must be 1 byte to ${pixieSize(PIXIE_MAX_IMAGE)}`);
   const meta = { pixie: 1, file: `image.${ext}`, mime, width, height, size: bytes.length }; // field order as in image.zig
-  const page = pixieFill(viewer, {
-    file: meta.file, width, height, size: pixieSize(bytes.length), kind: ext.toUpperCase(), views_code: viewsCode,
-    back: PIXIE_KEY.test(uploader) ? `<p class="meta"><a href="/v1/contract/web/${uploader}/">Share your own images with Pixie</a></p>` : "",
-  });
+  const page = pixieFill(viewer, { file: meta.file, width, height, size: pixieSize(bytes.length), kind: ext.toUpperCase() });
   const enc = new TextEncoder();
   const pageBytes = enc.encode(page);
   if (pageBytes.length > PIXIE_MAX_PAGE) throw new Error("the viewer page is too large");
@@ -383,6 +380,59 @@ function pixieSniff(b) {
   return null;
 }
 
+/**
+ * A GIF without its metadata: comment blocks, XMP and any other application
+ * data are dropped. Frames, palettes, timing (graphic control) and the loop
+ * count (NETSCAPE2.0 / ANIMEXTS1.0) are kept, as is everything before the
+ * trailer; anything after it goes. Returns null if the file isn't a GIF this
+ * can walk (the caller re-encodes it instead).
+ */
+function pixieGifStrip(b) {
+  const at = (off, s) => off + s.length <= b.length && [...s].every((c, i) => b[off + i] === c.charCodeAt(0));
+  if (b.length < 13 || !(at(0, "GIF87a") || at(0, "GIF89a"))) return null;
+  const table = (flags) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
+  const out = [b.subarray(0, 13 + table(b[10]))]; // header, screen descriptor, global colour table
+  let pos = 13 + table(b[10]);
+  /** The end of the data sub-blocks starting at `p`, or -1. */
+  const subBlocks = (p) => {
+    while (p < b.length) {
+      const n = b[p];
+      p += 1 + n;
+      if (n === 0) return p <= b.length ? p : -1;
+    }
+    return -1;
+  };
+  while (pos < b.length) {
+    const kind = b[pos];
+    if (kind === 0x3b) { out.push(b.subarray(pos, pos + 1)); return pixieConcat(out); } // trailer
+    if (kind === 0x2c) { // image: descriptor, local colour table, LZW code size, data
+      if (pos + 11 > b.length) return null;
+      const end = subBlocks(pos + 10 + table(b[pos + 9]) + 1);
+      if (end < 0) return null;
+      out.push(b.subarray(pos, end));
+      pos = end;
+    } else if (kind === 0x21 && pos + 2 <= b.length) { // extension
+      const label = b[pos + 1];
+      const end = subBlocks(pos + 2);
+      if (end < 0) return null;
+      const keep = label === 0xf9 || label === 0x01 // graphic control, plain text
+        || (label === 0xff && b[pos + 2] === 11 && (at(pos + 3, "NETSCAPE2.0") || at(pos + 3, "ANIMEXTS1.0")));
+      if (keep) out.push(b.subarray(pos, end));
+      pos = end;
+    } else {
+      return null;
+    }
+  }
+  return null; // no trailer
+}
+
+function pixieConcat(parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.length; }
+  return out;
+}
+
 // ---- end packing ----
 
 // ---- the app ----
@@ -396,18 +446,14 @@ const MAX_INFO = 512;        // max_info in src/uploads.zig
 const PIXIE_SECRET = /^[A-Za-z0-9_-]{43}$/;
 const VIEWS_EMPTY = new TextEncoder().encode("PXVIEWS1"); // a counter with no views
 
-// { viewer, sealed, sealed_blake3 }, from tools/gen_page.zig. `sealed` is the
-// pinned encrypted viewer: pixie_sealed accepts no other index.html.
+// { viewer, sealed, sealed_blake3, views_code }, from tools/gen_page.zig. Both
+// viewers are pinned: pixie_sealed accepts no other index.html than `sealed`,
+// pixie_image none other than `viewer` filled in with the image's values.
 const TEMPLATES = JSON.parse(document.getElementById("pixie-templates").textContent);
 
 const $ = (id) => document.getElementById(id);
 const setStatus = (text, error = false) => { $("status").textContent = text; $("status").classList.toggle("error", error); };
 
-// This page's own key, from its URL: /v1/contract/web/<key>/
-const selfKey = (() => {
-  const p = location.pathname.split("/");
-  return p[1] === "v1" && p[2] === "contract" && p[3] === "web" && PIXIE_KEY.test(p[4] ?? "") ? p[4] : "";
-})();
 const pageUrl = (key) => `${location.protocol}//${location.host}/v1/contract/web/${key}/`;
 const sealedUrl = (key, secret) => `${pageUrl(key)}#k=${secret}`;
 const viewsLabel = (n) => `${n >= MAX_VIEWS ? `${MAX_VIEWS.toLocaleString()}+` : n.toLocaleString()} ${n === 1 ? "view" : "views"}`;
@@ -473,10 +519,11 @@ async function prepare(file) {
     const out = await compress(bitmap);
     return { ...out, bitmap, note: `Can't keep the original (${why}), so it was compressed: ${describe(out.mime)}, ${out.width}×${out.height}, ${pixieSize(out.bytes.length)}.` };
   }
-  if (originalMime === "image/gif" && fits) {
-    // Re-encoding would flatten an animation to its first frame.
-    return { bytes: original, mime: originalMime, width: bitmap.width, height: bitmap.height, bitmap,
-             note: `GIF kept as it is so animations keep working: ${bitmap.width}×${bitmap.height}, ${pixieSize(original.length)}.` };
+  const gif = originalMime === "image/gif" && fits ? pixieGifStrip(original) : null;
+  if (gif) {
+    // Re-encoding would flatten an animation to its first frame, so only its metadata goes.
+    return { bytes: gif, mime: originalMime, width: bitmap.width, height: bitmap.height, bitmap,
+             note: `GIF kept so animations keep working, without its metadata: ${bitmap.width}×${bitmap.height}, ${pixieSize(gif.length)}.` };
   }
   const out = await compress(bitmap);
   return { ...out, bitmap,
@@ -552,8 +599,11 @@ async function share() {
       state = sealed.state;
       secret = sealed.secret;
     } else {
-      const packed = pixiePack({ bytes, mime, width, height, viewer: TEMPLATES.viewer,
-                                 viewsCode: FreenetClient.contracts.pixie_views.codeHash, uploader: selfKey });
+      // The public viewer finds its counter by this code hash; catch a build mismatch here.
+      if (TEMPLATES.views_code !== FreenetClient.contracts.pixie_views.codeHash) {
+        throw new Error("this page's image viewer was built for another view counter (rebuild Pixie)");
+      }
+      const packed = pixiePack({ bytes, mime, width, height, viewer: TEMPLATES.viewer });
       image = client.contract("pixie_image", blake3(packed.state));
       state = packed.state;
       file = packed.meta.file;
@@ -801,7 +851,7 @@ function openTransfer(mode, text = "") {
   $("transfer-go").hidden = mode !== "import";
   $("transfer-hint").textContent = mode === "export"
     ? "Your list, including the keys of your encrypted images: anyone with this text can open them. Keep it private. Paste it into “Import list” in another Pixie version."
-    : "Paste a list exported from another Pixie version, then press Import. Entries with the same image replace the ones here.";
+    : "Paste a list exported from another Pixie version, then press Import. Images already in your list are left as they are.";
   (mode === "export" ? $("transfer-copy") : $("transfer-text")).focus();
 }
 
@@ -821,16 +871,22 @@ async function importList() {
     $("transfer-hint").textContent = "That isn't a list exported from Pixie.";
     return;
   }
-  let added = 0, skipped = 0;
+  // Never touch an entry that is already here: a pasted list (maybe from
+  // someone else) must not replace an encrypted image's key or drop it.
+  let existing;
+  try { existing = new Set((await listUploads()).map((it) => it.key)); }
+  catch (err) { $("transfer-hint").textContent = `Couldn't read your list: ${err.message}`; return; }
+  let added = 0, skipped = 0, kept = 0;
   for (const item of data.items) {
     const info = cleanInfo(item?.info);
     const secret = PIXIE_SECRET.test(item?.secret ?? "") ? item.secret : null;
     const text = JSON.stringify(info);
     if (!PIXIE_KEY.test(item?.key ?? "") || (!secret && !info.f) || text.length > MAX_INFO) { skipped++; continue; }
-    try { await uploads.sendText(`add ${item.key} ${secret ?? "-"} ${text}`); added++; } catch { skipped++; }
+    if (existing.has(item.key)) { kept++; continue; }
+    try { await uploads.sendText(`add ${item.key} ${secret ?? "-"} ${text}`); added++; existing.add(item.key); } catch { skipped++; }
   }
   $("transfer").hidden = true;
-  setStatus(`Imported ${added} ${added === 1 ? "image" : "images"}${skipped ? `, skipped ${skipped}` : ""}.`, skipped > 0);
+  setStatus(`Imported ${added} ${added === 1 ? "image" : "images"}${kept ? `, ${kept} already in your list` : ""}${skipped ? `, skipped ${skipped}` : ""}.`, skipped > 0);
   await refreshUploads().catch(() => {});
 }
 
@@ -867,7 +923,7 @@ document.onpaste = (e) => {
 function updateDropHint() {
   $("drop-hint").textContent = $("original").checked
     ? `Uploaded as it is (up to ${PIXIE_MAX_IMAGE / 1024 / 1024} MB: WebP, PNG, JPEG, GIF or AVIF). Any metadata in the file, such as location, is kept and shared.`
-    : "Compressed to WebP by default (longest side up to 2048 px, about 1 MB). Location and camera data is removed.";
+    : "Compressed to WebP by default (longest side up to 2048 px, about 1 MB; GIFs stay animated). Location, camera data and other metadata is removed.";
 }
 updateDropHint();
 $("original").onchange = () => { updateDropHint(); if (lastFile && !$("preview").hidden) choose(lastFile); };

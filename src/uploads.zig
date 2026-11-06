@@ -18,7 +18,9 @@
 //!
 //! Requests (text):
 //!
-//!     add <key> <secret|-> <info>   -> "ok"
+//!     add <key> <secret|-> <info>   -> "ok"   (sets the info; a secret, once
+//!                                              stored, is never dropped or replaced:
+//!                                              "-" keeps it, another one fails)
 //!     list                          -> one reply per image: "<key> <secret|-> <info>"
 //!     remove <key>                  -> "ok" or "not found"   (forgets it here only;
 //!                                                             the image stays on Freenet)
@@ -42,6 +44,7 @@ pub const secret_len = 43;
 pub fn handle(d: *freenet.Delegate, msg: freenet.Inbound) !void {
     const app = switch (msg) {
         .application => |a| a,
+        .user_response => return, // Pixie never asks the user anything
         .unsupported => return, // lifecycle events etc.
     };
     try d.requireApp();
@@ -70,11 +73,14 @@ pub fn handle(d: *freenet.Delegate, msg: freenet.Inbound) !void {
         if (!isKey(key)) return d.fail("not a contract key");
         if (info.len == 0 or info.len > max_info) return d.fail("info must be 1 to 512 bytes");
         const secret_name = try entryName(d.allocator, "sk:", key);
-        if (std.mem.eql(u8, secret, "-")) {
-            _ = secrets.remove(secret_name);
-        } else {
+        // An encrypted image has exactly one secret (its key is derived from
+        // the ciphertext), so an `add` never needs to change a stored one. A
+        // pasted list that tried to would lose the image for good.
+        if (!std.mem.eql(u8, secret, "-")) {
             if (!isSecret(secret)) return d.fail("not a secret");
-            try secrets.set(secret_name, secret);
+            if (try secrets.get(secret_name)) |stored| {
+                if (!std.mem.eql(u8, stored, secret)) return d.fail("this image already has another secret");
+            } else try secrets.set(secret_name, secret);
         }
         try secrets.set(try entryName(d.allocator, "up:", key), info);
         return d.reply("ok");
@@ -187,13 +193,22 @@ test "only Pixie itself can use the list" {
     try testing.expectEqualStrings(refused, try failure("list", .{ .parameters = &@as([32]u8, @splat(9)) }));
 }
 
-test "adding again replaces the entry" {
+test "adding again replaces the info, never the secret" {
     t.reset();
     _ = try t.ask(@This(), "add " ++ key_a ++ " " ++ secret_a ++ " old", pixie);
-    _ = try t.ask(@This(), "add " ++ key_a ++ " - new", pixie);
+    _ = try t.ask(@This(), "add " ++ key_a ++ " - new", pixie); // "-" keeps the secret
+    try testing.expectEqualStrings(key_a ++ " " ++ secret_a ++ " new", (try t.ask(@This(), "list", pixie))[0]);
+    _ = try t.ask(@This(), "add " ++ key_a ++ " " ++ secret_a ++ " newer", pixie); // the same secret is fine
+    try testing.expectEqualStrings(key_a ++ " " ++ secret_a ++ " newer", (try t.ask(@This(), "list", pixie))[0]);
+    const other_secret = "B" ++ secret_a[1..];
+    try testing.expectEqualStrings("this image already has another secret", try failure("add " ++ key_a ++ " " ++ other_secret ++ " x", pixie));
     const listed = try t.ask(@This(), "list", pixie);
     try testing.expectEqual(@as(usize, 1), listed.len);
-    try testing.expectEqualStrings(key_a ++ " - new", listed[0]);
+    try testing.expectEqualStrings(key_a ++ " " ++ secret_a ++ " newer", listed[0]);
+    // public entries are replaced as before
+    _ = try t.ask(@This(), "add " ++ key_b ++ " - old", pixie);
+    _ = try t.ask(@This(), "add " ++ key_b ++ " - new", pixie);
+    try testing.expectEqualStrings("new", t.secret("up:" ++ key_b).?);
 }
 
 test "empty list, and other secrets are ignored" {

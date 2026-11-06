@@ -1,30 +1,39 @@
-//! pixie-gen-page: builds the uploader page and the encrypted-viewer pin from
-//! their parts. Run by build.zig.
+//! pixie-gen-page: builds the uploader page and the two viewer pins from their
+//! parts. Run by build.zig.
 //!
-//!   pixie-gen-page <index.html> <viewer.html> <sealed.html> <freenet.js> <build.zig.zon> <out.html> <out_pin.zig>
+//!   pixie-gen-page <index.html> <viewer.html> <sealed.html> <freenet.js> <build.zig.zon>
+//!                  <pixie_views.wasm> <app_id.txt> <out.html> <out_sealed.zig> <out_public.zig>
 //!
 //! Each image carries a viewer page, which the uploader writes into the
 //! image's archive. The viewers need freenet.js, so:
 //!
 //! 1. in viewer.html and sealed.html, `<script src="pixie:freenet.js"></script>`
 //!    is replaced with the inlined client;
-//! 2. both viewers go into index.html, in place of `<!-- pixie:templates -->`,
+//! 2. `{{views_code}}` in viewer.html becomes the pixie_views code hash (hex
+//!    BLAKE3 of its Wasm), so the public viewer finds its counter, and
+//!    `{{pixie_app}}` becomes Pixie's own id (base58, from freenet-zig's
+//!    `addAppId`), so its "Share your own images" link goes to the real Pixie;
+//! 3. both viewers go into index.html, in place of `<!-- pixie:templates -->`,
 //!    as a JSON script block: `<script type="application/json" id="pixie-templates">`
-//!    with `{"viewer", "sealed", "sealed_blake3"}`. `<`, `>` and `&` are escaped as
-//!    \u003c etc., so nothing inside can end the block early;
-//! 3. the `.version` from build.zig.zon goes into index.html in place of
+//!    with `{"viewer", "sealed", "sealed_blake3", "views_code"}`. `<`, `>` and `&`
+//!    are escaped as \u003c etc., so nothing inside can end the block early;
+//! 4. the `.version` from build.zig.zon goes into index.html in place of
 //!    `<!-- pixie:version -->`, as it is (e.g. "1.0.0");
-//! 4. `out_pin.zig` gets the encrypted viewer's exact bytes and BLAKE3 hash. The
-//!    pixie_sealed contract imports it as `sealed_viewer` and accepts only that
-//!    page, so every encrypted link runs the same audited viewer.
+//! 5. `out_sealed.zig` gets the encrypted viewer's exact bytes and BLAKE3 hash.
+//!    The pixie_sealed contract imports it as `sealed_viewer` and accepts only
+//!    that page, so every encrypted link runs the same audited viewer;
+//! 6. `out_public.zig` gets the public viewer template (with freenet.js and the
+//!    views code hash in place). The pixie_image contract imports it as
+//!    `public_viewer`, fills in the image's own values and accepts only that
+//!    page, so every public link runs the same viewer too.
 //!
 //! The uploader's own `<script src="freenet.js"></script>` is left alone for
 //! freenet-pack.
 //!
 //! It also refuses inputs that would break a page later: a freenet.js that could
-//! end or confuse an inline script block, an unknown `{{placeholder}}` in
-//! viewer.html (or any in sealed.html, which is pinned as it is), and viewers that
-//! won't fit the contracts' page limit.
+//! end or confuse an inline script block, an unknown `{{placeholder}}` in either
+//! viewer once freenet.js is inlined (sealed.html may have none: it is pinned as
+//! it is), and viewers that won't fit the contracts' page limit.
 
 const std = @import("std");
 const Io = std.Io;
@@ -34,8 +43,12 @@ const client_tag = "<script src=\"pixie:freenet.js\"></script>";
 const templates_marker = "<!-- pixie:templates -->";
 const version_marker = "<!-- pixie:version -->";
 const max_file = 16 * 1024 * 1024;
-/// The `{{name}}` placeholders the uploader fills in viewer.html (pixieFill).
-const placeholders = [_][]const u8{ "file", "width", "height", "size", "kind", "back", "views_code" };
+/// The `{{name}}` placeholders the uploader (pixieFill) and pixie_image
+/// (`renderViewer`) fill in viewer.html, from the image's metadata.
+const placeholders = [_][]const u8{ "file", "width", "height", "size", "kind" };
+/// Filled in here, at build time.
+const views_code_marker = "{{views_code}}";
+const app_marker = "{{pixie_app}}";
 /// Room left in `common.max_page` for the filled-in placeholder values.
 const fill_room = 4096;
 
@@ -44,25 +57,26 @@ pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const io = init.io;
     const args = try init.minimal.args.toSlice(arena);
-    if (args.len != 8) {
+    if (args.len != 11) {
         std.debug.print("usage: pixie-gen-page <index.html> <viewer.html> <sealed.html> <freenet.js> " ++
-            "<build.zig.zon> <out.html> <out_pin.zig>\n", .{});
+            "<build.zig.zon> <pixie_views.wasm> <app_id.txt> <out.html> <out_sealed.zig> <out_public.zig>\n", .{});
         return error.InvalidArgs;
     }
     const cwd = Io.Dir.cwd();
-    var inputs: [5][]u8 = undefined;
-    for (&inputs, args[1..6]) |*data, path| {
+    var inputs: [7][]u8 = undefined;
+    for (&inputs, args[1..8]) |*data, path| {
         data.* = cwd.readFileAlloc(io, path, arena, .limited(max_file)) catch |err| {
             std.debug.print("pixie-gen-page: cannot read {s}: {t}\n", .{ path, err });
             return err;
         };
     }
-    const out = generate(arena, inputs[0], inputs[1], inputs[2], inputs[3], inputs[4]) catch |err| {
+    const out = generate(arena, inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], inputs[5], inputs[6]) catch |err| {
         std.debug.print("pixie-gen-page: {t}\n", .{err});
         return err;
     };
-    try cwd.writeFile(io, .{ .sub_path = args[6], .data = out.index });
-    try cwd.writeFile(io, .{ .sub_path = args[7], .data = out.pin });
+    try cwd.writeFile(io, .{ .sub_path = args[8], .data = out.index });
+    try cwd.writeFile(io, .{ .sub_path = args[9], .data = out.pin });
+    try cwd.writeFile(io, .{ .sub_path = args[10], .data = out.public });
 }
 
 pub const Error = error{
@@ -71,6 +85,9 @@ pub const Error = error{
     MissingVersion,
     InvalidVersion,
     MissingClientTag,
+    MissingViewsCode,
+    MissingAppLink,
+    InvalidAppId,
     ClientContainsScriptEnd,
     ClientContainsCommentStart,
     UnknownPlaceholder,
@@ -83,6 +100,9 @@ pub const Output = struct {
     index: []u8,
     /// Zig source: `pub const blake3: [32]u8` and `pub const page`.
     pin: []u8,
+    /// Zig source: `pub const template` (the public viewer, placeholders left
+    /// for the image's values).
+    public: []u8,
 };
 
 pub fn generate(
@@ -92,6 +112,8 @@ pub fn generate(
     sealed: []const u8,
     client: []const u8,
     zon: []const u8,
+    views_wasm: []const u8,
+    app_id_file: []const u8,
 ) Error!Output {
     if (std.mem.count(u8, index, templates_marker) != 1) return error.MissingTemplatesMarker;
     if (std.mem.count(u8, index, version_marker) != 1) return error.MissingVersionMarker;
@@ -100,12 +122,19 @@ pub fn generate(
     // `<!--` inside a script block switches the HTML parser into its "escaped"
     // states, where a later `<script` changes where the block ends.
     if (std.mem.indexOf(u8, client, "<!--") != null) return error.ClientContainsCommentStart;
-    try checkPlaceholders(viewer, &placeholders);
-    try checkPlaceholders(sealed, &.{});
     const inline_client = try std.mem.concat(gpa, u8, &.{ "<script>\n", client, "\n</script>" });
 
-    const viewer_page = try withClient(gpa, viewer, inline_client);
+    const views_code = std.fmt.bytesToHex(blake3(views_wasm), .lower); // freenet's code hash
+    const viewer_inlined = try withClient(gpa, viewer, inline_client);
+    if (std.mem.count(u8, viewer_inlined, views_code_marker) != 1) return error.MissingViewsCode;
+    const with_views = try std.mem.replaceOwned(u8, gpa, viewer_inlined, views_code_marker, &views_code);
+    const app_id = try appId(app_id_file);
+    if (std.mem.count(u8, with_views, app_marker) != 1) return error.MissingAppLink;
+    const viewer_page = try std.mem.replaceOwned(u8, gpa, with_views, app_marker, app_id);
     const sealed_page = try withClient(gpa, sealed, inline_client);
+    // Checked after inlining, so a `{{` inside freenet.js is caught too.
+    try checkPlaceholders(viewer_page, &placeholders);
+    try checkPlaceholders(sealed_page, &.{});
     // The browser gets the page back from JSON as a string and re-encodes it
     // as UTF-8; that only reproduces these exact bytes (and the pinned hash)
     // if they are valid UTF-8.
@@ -121,6 +150,8 @@ pub fn generate(
     try appendJsonString(gpa, &json, sealed_page);
     try json.appendSlice(gpa, ",\"sealed_blake3\":\"");
     try appendHex(gpa, &json, &hash);
+    try json.appendSlice(gpa, "\",\"views_code\":\"");
+    try json.appendSlice(gpa, &views_code);
     try json.appendSlice(gpa, "\"}</script>");
 
     var pin: std.ArrayList(u8) = .empty;
@@ -139,10 +170,24 @@ pub fn generate(
     try appendZigString(gpa, &pin, sealed_page);
     try pin.appendSlice(gpa, ";\n");
 
+    var public: std.ArrayList(u8) = .empty;
+    try public.appendSlice(gpa,
+        \\//! Generated by tools/gen_page.zig from web/viewer.html (with freenet.js
+        \\//! inlined and the pixie_views code hash and Pixie's id filled in). Do not edit.
+        \\//! pixie_image fills in {{file}}, {{width}}, {{height}}, {{size}} and {{kind}}
+        \\//! from an image's metadata and accepts only the page that gives.
+        \\
+        \\/// The public viewer template.
+        \\pub const template = 
+    );
+    try appendZigString(gpa, &public, viewer_page);
+    try public.appendSlice(gpa, ";\n");
+
     const with_templates = try std.mem.replaceOwned(u8, gpa, index, templates_marker, json.items);
     return .{
         .index = try std.mem.replaceOwned(u8, gpa, with_templates, version_marker, version),
         .pin = pin.items,
+        .public = public.items,
     };
 }
 
@@ -159,6 +204,18 @@ fn zonVersion(zon: []const u8) Error![]const u8 {
         else => return error.InvalidVersion,
     };
     return version;
+}
+
+/// Pixie's id from `addAppId`'s file: a base58 contract id (32 bytes as 32 to
+/// 44 characters), so it can go into the link as it is.
+fn appId(file: []const u8) Error![]const u8 {
+    const id = std.mem.trim(u8, file, " \t\r\n");
+    if (id.len < 32 or id.len > 44) return error.InvalidAppId;
+    for (id) |c| switch (c) {
+        '1'...'9', 'A'...'H', 'J'...'N', 'P'...'Z', 'a'...'k', 'm'...'z' => {},
+        else => return error.InvalidAppId,
+    };
+    return id;
 }
 
 /// Every `{{name}}` in `page` must be one of `allowed`.
@@ -316,41 +373,56 @@ test "generate inlines the client and the templates, and pins the encrypted view
     const a = arena.allocator();
     const index = "<body><!-- pixie:version --><!-- pixie:templates --><script src=\"freenet.js\"></script></body>";
     const zon = ".{ .version = \"1.0.0\" }";
-    const viewer = "<p>{{file}}</p>" ++ client_tag;
+    const viewer = "<p>{{file}}</p><i>{{views_code}}</i><a href=\"/{{pixie_app}}/\"></a>" ++ client_tag;
     const sealed = "<p>secret</p>" ++ client_tag;
-    const out = try generate(a, index, viewer, sealed, "var x = 1;", zon);
+    const wasm = "\x00asm fake";
+    const app = "11111111111111111111111111111111\n"; // 32 zero bytes, with addAppId's file ending
+    const out = try generate(a, index, viewer, sealed, "var x = 1;", zon, wasm, app);
+    const views_hex = std.fmt.bytesToHex(blake3(wasm), .lower);
 
     const sealed_page = "<p>secret</p><script>\nvar x = 1;\n</script>";
     const hash = blake3(sealed_page);
     const hash_hex = std.fmt.bytesToHex(hash, .lower);
     const expected = try std.mem.concat(a, u8, &.{
-        "<body>1.0.0<script type=\"application/json\" id=\"pixie-templates\">{\"viewer\":\"\\u003cp\\u003e{{file}}\\u003c/p\\u003e\\u003cscript\\u003e\\nvar x = 1;\\n\\u003c/script\\u003e\"," ++
+        "<body>1.0.0<script type=\"application/json\" id=\"pixie-templates\">{\"viewer\":\"\\u003cp\\u003e{{file}}\\u003c/p\\u003e\\u003ci\\u003e",
+        &views_hex,
+        "\\u003c/i\\u003e\\u003ca href=\\\"/11111111111111111111111111111111/\\\"\\u003e\\u003c/a\\u003e\\u003cscript\\u003e\\nvar x = 1;\\n\\u003c/script\\u003e\"," ++
             "\"sealed\":\"\\u003cp\\u003esecret\\u003c/p\\u003e\\u003cscript\\u003e\\nvar x = 1;\\n\\u003c/script\\u003e\"," ++
             "\"sealed_blake3\":\"",
         &hash_hex,
+        "\",\"views_code\":\"",
+        &views_hex,
         "\"}</script><script src=\"freenet.js\"></script></body>",
     });
     try testing.expectEqualStrings(expected, out.index);
     try testing.expect(std.mem.indexOf(u8, out.pin, "pub const page = \"<p>secret</p><script>\\nvar x = 1;\\n</script>\";") != null);
     try testing.expect(std.mem.indexOf(u8, out.pin, "pub const blake3 = [32]u8{ 0x") != null);
+    const public_line = try std.mem.concat(a, u8, &.{ "pub const template = \"<p>{{file}}</p><i>", &views_hex, "</i><a href=\\\"/11111111111111111111111111111111/\\\"></a><script>\\nvar x = 1;\\n</script>\";" });
+    try testing.expect(std.mem.indexOf(u8, out.public, public_line) != null);
 
-    try testing.expectError(error.MissingTemplatesMarker, generate(a, "<body><!-- pixie:version --></body>", viewer, sealed, "", zon));
-    try testing.expectError(error.MissingVersionMarker, generate(a, "<body><!-- pixie:templates --></body>", viewer, sealed, "", zon));
-    try testing.expectError(error.MissingVersion, generate(a, index, viewer, sealed, "", ".{}"));
-    try testing.expectError(error.MissingClientTag, generate(a, index, "<p>no tag</p>", sealed, "", zon));
-    try testing.expectError(error.ClientContainsScriptEnd, generate(a, index, viewer, sealed, "x = '</SCRIPT>'", zon));
-    try testing.expectError(error.InvalidUtf8, generate(a, index, viewer, "\xff" ++ client_tag, "", zon));
-    try testing.expectError(error.ClientContainsCommentStart, generate(a, index, viewer, sealed, "x = '<!--'", zon));
-    try testing.expectError(error.UnknownPlaceholder, generate(a, index, "{{nope}}" ++ client_tag, sealed, "", zon));
-    try testing.expectError(error.UnknownPlaceholder, generate(a, index, "{{file" ++ client_tag, sealed, "", zon));
-    try testing.expectError(error.UnknownPlaceholder, generate(a, index, viewer, "{{file}}" ++ client_tag, "", zon));
+    try testing.expectError(error.MissingTemplatesMarker, generate(a, "<body><!-- pixie:version --></body>", viewer, sealed, "", zon, wasm, app));
+    try testing.expectError(error.MissingVersionMarker, generate(a, "<body><!-- pixie:templates --></body>", viewer, sealed, "", zon, wasm, app));
+    try testing.expectError(error.MissingVersion, generate(a, index, viewer, sealed, "", ".{}", wasm, app));
+    try testing.expectError(error.MissingClientTag, generate(a, index, "<p>no tag</p>", sealed, "", zon, wasm, app));
+    try testing.expectError(error.ClientContainsScriptEnd, generate(a, index, viewer, sealed, "x = '</SCRIPT>'", zon, wasm, app));
+    try testing.expectError(error.InvalidUtf8, generate(a, index, viewer, "\xff" ++ client_tag, "", zon, wasm, app));
+    try testing.expectError(error.ClientContainsCommentStart, generate(a, index, viewer, sealed, "x = '<!--'", zon, wasm, app));
+    try testing.expectError(error.UnknownPlaceholder, generate(a, index, "{{views_code}}{{pixie_app}}{{nope}}" ++ client_tag, sealed, "", zon, wasm, app));
+    try testing.expectError(error.UnknownPlaceholder, generate(a, index, "{{views_code}}{{pixie_app}}{{file" ++ client_tag, sealed, "", zon, wasm, app));
+    try testing.expectError(error.UnknownPlaceholder, generate(a, index, viewer, sealed, "x = '{{back}}'", zon, wasm, app)); // in freenet.js
+    try testing.expectError(error.MissingViewsCode, generate(a, index, "<p>{{file}}</p>" ++ client_tag, sealed, "", zon, wasm, app));
+    try testing.expectError(error.MissingAppLink, generate(a, index, "{{views_code}}" ++ client_tag, sealed, "", zon, wasm, app));
+    try testing.expectError(error.InvalidAppId, generate(a, index, viewer, sealed, "", zon, wasm, "short"));
+    try testing.expectError(error.InvalidAppId, generate(a, index, viewer, sealed, "", zon, wasm, "0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl"));
+    try testing.expectError(error.InvalidAppId, generate(a, index, viewer, sealed, "", zon, wasm, "\"><script>x</script>11111111111111111111"));
+    try testing.expectError(error.UnknownPlaceholder, generate(a, index, viewer, "{{file}}" ++ client_tag, "", zon, wasm, app));
     const big = try a.alloc(u8, common.max_page);
     @memset(big, 'x');
-    try testing.expectError(error.ViewerTooLarge, generate(a, index, viewer, sealed, big, zon));
+    try testing.expectError(error.ViewerTooLarge, generate(a, index, viewer, sealed, big, zon, wasm, app));
 }
 
 test "placeholders" {
-    try checkPlaceholders("{{file}} and {{views_code}}", &placeholders);
+    try checkPlaceholders("{{file}} and {{kind}}", &placeholders);
     try checkPlaceholders("no placeholders, just { and }", &.{});
     try testing.expectError(error.UnknownPlaceholder, checkPlaceholders("{{}}", &placeholders));
     try testing.expectError(error.UnknownPlaceholder, checkPlaceholders("{{file}}{{x}}", &placeholders));
