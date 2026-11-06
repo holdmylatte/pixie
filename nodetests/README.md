@@ -1,0 +1,80 @@
+# Node tests
+
+End-to-end checks of Pixie on real Freenet nodes: the real Wasm on the real
+runtime, the real pages in a headless Chromium, real PUTs, GETs and updates
+going between two nodes. They run the acceptance checks of the tasks that need
+a node (PX-03, PX-01, PX-02) in a few minutes. Modelled on freenet-coin's
+`nodetests/`, whose node and cluster helpers they reuse.
+
+Python and Playwright are test tooling only: nothing here takes part in
+`zig build` or in what is published. Everything they install stays in this
+directory (`.venv/`, `.browsers/`, git-ignored), as do the generated test
+signing key (`keys/`) and each run's output (`out/`).
+
+## Run
+
+```sh
+nodetests/run.sh                       # every task (a few minutes)
+nodetests/run.sh test_px02_albums.py   # one task
+nodetests/run.sh -k encrypted          # matching tests
+HEADED=1 nodetests/run.sh ...          # watch the browser
+NODETESTS_ZIG_ARGS="--fork=$HOME/dev/freenet/freenet-zig" nodetests/run.sh   # against a local freenet-zig
+```
+
+Needs: Zig (as for the project), Python 3.10 or newer (`PYTHON=…` to pick one),
+and Freenet's `freenet-bin` and `fdev` (from `/Applications/Freenet.app/Contents/MacOS`,
+or set `FREENET_BIN_DIR`). The first run creates the venv and downloads Chromium
+(about 600 MB). To reuse freenet-coin's instead:
+
+```sh
+VENV=../freenet-coin/nodetests/.venv PLAYWRIGHT_BROWSERS_PATH=../freenet-coin/nodetests/.browsers nodetests/run.sh
+```
+
+The machine mustn't sleep during a run; on macOS `run.sh` holds it awake with
+`caffeinate -i`.
+
+## What a run does
+
+1. `zig build -Dsigning-key=keys/pixie-test.key` once, into `out/build`: Pixie
+   signed with a key made for the tests, so they never need or touch the real
+   `pixie` key. (`-Dsigning-key` is test-only: `-Drelease` refuses it.) Another
+   key is another Pixie id; every node gets the same build.
+2. Per test module, its own network on loopback (`harness/cluster.py`): a
+   gateway with no other peers, node A and node B, each in `out/<module>/nodes`,
+   on free ports (never the app's node or port 7509), every socket checked to
+   stay on loopback, so nothing a test shares reaches the real Freenet network.
+3. Pixie published on A and B with `fdev publish`; a browser context per node,
+   as two people.
+4. The scenario, through the pages as a person would use them (the file picker,
+   buttons, links through the shell); keys and list entries are read from the
+   pages' own globals, to look for exactly those on the other node.
+
+## Scenarios
+
+| Module | Checks |
+| --- | --- |
+| `test_px03_batch.py` | 5 files at once, one not an image: its row says why and offers "Try again", the other 4 are shared, each with Page/Raw/Key and its own list entry, and each opens on the node; "Copy all links"; a single image works as before |
+| `test_px01_keep.py` | A shares; B opens the image's page (image over the network, a view counted), "Keep on your node" goes through the shell to B's Pixie, which asks; after "Keep it" the image is in B's list as kept; the same link says "Already kept"; A's own image is "one of your own"; a key that isn't a Pixie image is refused |
+| `test_px02_albums.py` | A makes a public album of 3; B sees 3; A adds a fourth; B shows 4 after reloading; on B "Open its page" goes through Pixie to the image's page; an encrypted album decrypted on B, and one of its images opened through Pixie with its key; "One album" in the queue gives an album B can open |
+
+## Output
+
+`out/<module>/final/` after each module, and `out/<module>/<test>/` for a failed
+test: each page's text, browser console and screenshot, and the nodes' ERROR
+lines. The nodes' own logs are in `out/<module>/nodes/*/log`.
+
+## Layout
+
+```
+run.sh, requirements.txt, pytest.ini, conftest.py
+harness/node.py      a node on loopback (from freenet-coin)
+harness/cluster.py   a gateway and peers (from freenet-coin)
+harness/x25519.py    the gateway's public key, for the peers (from freenet-coin)
+harness/build.py     zig build with the test key; fdev publish
+harness/images.py    test PNGs (standard library only)
+harness/pixie.py     drivers: Pixie (uploader, list, albums), image and album pages
+test_px*.py          the scenarios
+```
+
+The drivers follow the pages' element ids and texts: a page change can need a
+driver change here.

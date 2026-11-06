@@ -3,3 +3,11 @@ zig-out/
 zig-pkg/
 
 .DS_Store
+
+# node tests (nodetests/README.md): their venv, browsers, test keys and output
+nodetests/.venv/
+nodetests/.browsers/
+nodetests/keys/
+nodetests/out/
+nodetests/.pytest_cache/
+__pycache__/

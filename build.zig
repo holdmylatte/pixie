@@ -7,6 +7,11 @@ const signing_key = "pixie";
 pub fn build(b: *std.Build) void {
     const dep = b.dependencyFromBuildZig(freenet, .{});
     const is_release = b.option(bool, "release", "A release for the real network: fail unless every module matches release/hashes.txt") orelse false;
+    // nodetests/ builds Pixie with its own test key, so the node tests never need
+    // (or touch) the real one. Another key is another Pixie id, so a release refuses it.
+    const test_key = b.option([]const u8, "signing-key", "Test only: sign with this key instead of `pixie` (a name for `fdev website init`, or a .key file: a 32-byte seed as hex)");
+    if (is_release and test_key != null) std.process.fatal("-Dsigning-key is for testing: a release is signed with the `pixie` key", .{});
+    const key = test_key orelse signing_key;
 
     // The view counter of a public image (see src/views.zig).
     const views = freenet.addContract(b, dep, .{
@@ -39,7 +44,7 @@ pub fn build(b: *std.Build) void {
 
     // The real build. Pixie's id comes from the signing key (it doesn't depend
     // on the page), so the viewer can link to the Pixie that built it.
-    const pages = generate(b, dep, gen, views, freenet.addAppId(b, dep, signing_key));
+    const pages = generate(b, dep, gen, views, freenet.addAppId(b, dep, key));
     const image = imageContract(b, dep, pages.public_viewer);
     const sealed = sealedContract(b, dep, pages.sealed_viewer);
     // Albums (PX-02): the contract, and the delegate that keeps their keys.
@@ -70,7 +75,7 @@ pub fn build(b: *std.Build) void {
     // same across builds, which the uploads delegate checks (`requireApp`).
     const app = freenet.addWebApp(b, dep, .{
         .page = pages.page,
-        .signing_key = signing_key,
+        .signing_key = key,
         .delegates = &.{ uploads, albums },
         .contracts = &.{ image, sealed, views, album },
         .files = &.{.{ .name = "previous.js", .path = previous }},

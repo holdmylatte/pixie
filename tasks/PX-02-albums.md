@@ -161,6 +161,8 @@ Pixie, album seeds in Export list, Pixie's own signed message.
 
 ## Notes
 
+**On real nodes:** nodetests/test_px02_albums.py: a public album on another node, a fourth image after reloading, Open its page through Pixie, an encrypted album, One album from the queue (all passing, 2026-11-06).
+
 - Losing the album's signing key (a new delegate without carry-over) freezes the
   album. The carry-over in AGENTS.md, "Releases", must copy album keys too.
 - Biggest feature on the list: write the format down in AGENTS.md before coding.

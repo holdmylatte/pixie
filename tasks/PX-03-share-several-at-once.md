@@ -42,6 +42,8 @@ only for one.
 
 ## Notes
 
+**On real nodes:** nodetests/test_px03_batch.py: 5 files with one not an image, rows, links, list entries, Copy all links, one image as before (all passing, 2026-11-06).
+
 **Done so far (2026-11-06).** In web/index.html: `addFiles` (drop, picker with
 `multiple`, paste), the queue (`batch`, `prepareBatch`, `runBatch`, `shareRow`,
 `renderRow`, `renderBatch`), and `shareImage`, split out of `share()` and used by

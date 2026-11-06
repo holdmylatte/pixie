@@ -57,6 +57,8 @@ Viewers have no way to help.
 
 ## Notes
 
+**On real nodes:** nodetests/test_px01_keep.py: node B keeps an image shared from node A, through the shell and the prompt; already kept; own image; a non-image key refused (all passing, 2026-11-06).
+
 **Done so far (2026-11-06).** Release option 3: built now, released when the
 next release changes pixie_image anyway (PX-04/PX-07 also change the viewer).
 

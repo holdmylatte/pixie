@@ -35,7 +35,10 @@ tools/gen_page.zig  build step: viewers + freenet.js -> JSON block in the upload
 tools/release.zig   build step: the built modules against release/hashes.txt, and previous.js for the page
                     (earlier uploads delegates and pixie_image builds)
 release/hashes.txt  the code hash of each module as released, and the earlier uploads delegates (newest first)
-build.zig           addContract x3, addDelegate, gen step, release step, addWebApp, addTests (+ tool tests)
+build.zig           addContract x4, addDelegate x2, gen step, release step, addWebApp, addTests (+ tool tests);
+                    -Dsigning-key (test only) signs with another key
+nodetests/          end-to-end checks on real Freenet nodes (Python + Playwright, test tooling only:
+                    nothing there takes part in `zig build`); see nodetests/README.md
 ```
 
 ## Commands
@@ -45,6 +48,7 @@ fdev website init pixie   # once per machine: Pixie's signing key (build.zig nam
 zig build test
 zig build                 # a test build
 zig build -Drelease       # a release for the real network: fails unless release/hashes.txt matches
+nodetests/run.sh          # PX-03, PX-01, PX-02 on real nodes on loopback (about a minute; first run sets up a venv)
 ```
 
 `build.zig` gives only the key's *name*; freenet-pack finds the file in the freenet
@@ -484,6 +488,19 @@ the image's page. "Export list" includes album seeds (marked private).
   the node's origin and `blob:`), `crypto.subtle` in the sandboxed iframe,
   fragment forwarding (the shell source says yes), the viewers' WebSocket
   requests.
+
+- **Node tests (2026-11-06):** `nodetests/run.sh` runs the acceptance checks of
+  PX-03, PX-01 and PX-02 on real Freenet nodes (freenet-bin 0.2.155 from the app)
+  on loopback, a gateway with node A and node B, Pixie built with a test key and
+  published on both, pages in headless Chromium: 13 checks, all passing, no node
+  ERROR lines. Covered: 5 files at once with one not an image, links and list
+  entries, images opening, Copy all links, one image as before; keeping an image
+  shared from the other node (through the shell, with the prompt), already kept,
+  your own, a non-image key refused; a public album seen on the other node, a
+  fourth image after reloading, "Open its page" through Pixie, an encrypted album
+  decrypted on the other node and one of its images opened with its key, "One
+  album" from the queue. Not covered: Safari, real-network latency, a 1.2.0
+  carry-over.
 
 - **Design pass (2026-11-06):** the album editor, the album page and the public
   viewer were restyled (no change to formats or logic). Checked: all page suites
