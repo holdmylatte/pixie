@@ -24,6 +24,7 @@ public viewer.
 | [PX-05](PX-05-password-links.md) | Password-protected encrypted links | P2 | open | contracts, viewers, page | M | new kind of encrypted image |
 | [PX-06](PX-06-crop-rotate-resize.md) | Crop, rotate and resize before sharing | P2 | open | page | M | no |
 | [PX-07](PX-07-comments-and-reactions.md) | Comments and reactions | P2 | open | contracts, viewers, page | L | new public images, new contract |
+| [PX-08](PX-08-captions-in-public-albums.md) | Captions in public albums | P2 | blocked: needs the user's decision | contracts, viewers, page | M | new albums |
 
 ### Next (2026-11-06)
 

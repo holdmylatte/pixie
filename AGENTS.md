@@ -314,7 +314,7 @@ the image's page. "Export list" includes album seeds (marked private).
   then anyway. The uploader turns line breaks and tabs into spaces and trims
   (`pixieCaption`); the field takes one per image, per row in the queue. Not in the
   uploads list (`max_info` is 512 bytes and changing it changes the delegate) and
-  not in public albums (album.json has no field for it).
+  not in public albums (album.json has no field for it; PX-08, waiting for the user's decision).
 - **Viewers are real HTML files, assembled at build time** by
   `tools/gen_page.zig`, because both need freenet.js (WebSocket GET for the
   encrypted one, the counter for the public one). The uploader reads them from a

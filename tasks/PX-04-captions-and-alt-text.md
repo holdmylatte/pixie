@@ -74,4 +74,4 @@ Checked: Zig tests; the page's `pixiePack` vs `image.parse` and `innerJson` for
 
 Left out (follow-ups if wanted): captions in the uploads list (`max_info` is 512
 bytes; raising it changes the uploads delegate) and in public albums (album.json
-has no field; adding one changes pixie_album, still unreleased).
+has no field: PX-08, waiting for the user's decision).
