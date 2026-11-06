@@ -18,7 +18,7 @@ src/uploads.zig     uploads delegate: the user's list; answers only Pixie itself
 src/addressed.zig   content-addressed contract logic (params = BLAKE3(state)) shared by image.zig and sealed.zig
 src/archive.zig     tar.xz -> files, strict (only the layout Pixie writes), + the canonical writer for tests
 src/common.zig      max_image, max_page, formats, hasMagic (shared; see "Gotchas")
-web/index.html      uploader: compression, packing (tar, stored xz, state), encryption, list
+web/index.html      uploader: compression, packing (tar, stored xz, state), encryption, batch queue, list
 web/viewer.html     public viewer template: {{file}} {{width}} {{height}} {{size}} {{kind}}, plus
                     {{views_code}} and {{pixie_app}} (filled in at build time). PINNED by pixie_image
 web/sealed.html     encrypted viewer (no placeholders: identical for every encrypted image; PINNED)
@@ -332,6 +332,11 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
   the node's origin and `blob:`), `crypto.subtle` in the sandboxed iframe,
   fragment forwarding (the shell source says yes), the viewers' WebSocket
   requests.
+
+- **Several images at once (PX-03, 2026-11-06):** the queue in web/index.html was
+  run in jsc only (the built page's script with a fake DOM and node; `prepare` and
+  `shareImage` stubbed for the queue, the real `shareImage` for one image). Not
+  run in a browser yet.
 
 - **Upgrades: carry-over from 1.1.0 (2026-11-06).** `zig build -Drelease`
   passes with release/hashes.txt; the site key is unchanged (`4NMu7…`) and the

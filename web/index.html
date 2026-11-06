@@ -69,24 +69,44 @@
   #uploads .meta .main { font-weight: 600; font-variant-numeric: tabular-nums; }
   #uploads .meta .sub { color: var(--muted); }
   #uploads .actions { display: flex; gap: .4rem; padding: .6rem .75rem .75rem; margin-top: auto; }
-  #uploads .act { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: .3rem; padding: .35rem .55rem;
+  .act { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: .3rem; padding: .35rem .55rem;
                   border: 1px solid var(--line); border-radius: 999px; background: transparent; color: inherit;
                   font-size: .75rem; font-weight: 600; white-space: nowrap; transition: border-color .15s, color .15s, background .15s; }
-  #uploads .act svg { width: .9rem; height: .9rem; flex: none; }
-  #uploads .act:hover, #uploads .act:focus-visible { border-color: var(--logo); color: var(--logo); outline: none; }
-  #uploads .act.done { border-color: transparent; color: var(--logo); background: color-mix(in srgb, var(--logo) 14%, transparent); }
+  .act svg { width: .9rem; height: .9rem; flex: none; }
+  .act:hover, .act:focus-visible { border-color: var(--logo); color: var(--logo); outline: none; }
+  .act.done { border-color: transparent; color: var(--logo); background: color-mix(in srgb, var(--logo) 14%, transparent); }
   #uploads .act.forget { flex: none; width: 1.95rem; padding: .35rem 0; color: var(--muted); }
   #uploads .act.forget:hover, #uploads .act.forget:focus-visible { border-color: #e0454f; color: #e0454f; }
   #uploads .act.forget.confirm { width: auto; padding: .35rem .7rem; border-color: #e0454f; background: #e0454f; color: #fff; }
   @media (prefers-color-scheme: dark) {
-    #uploads .act:hover, #uploads .act:focus-visible, #uploads .act.done { color: var(--logo-soft); border-color: var(--logo-soft); }
-    #uploads .act.done { border-color: transparent; background: color-mix(in srgb, var(--logo) 28%, transparent); }
+    .act:hover, .act:focus-visible, .act.done { color: var(--logo-soft); border-color: var(--logo-soft); }
+    .act.done { border-color: transparent; background: color-mix(in srgb, var(--logo) 28%, transparent); }
     #uploads .tile svg { color: var(--logo-soft); }
   }
   .list-tools { display: flex; gap: .5rem; margin: -.25rem 0 .9rem; }
   #transfer { display: grid; gap: .75rem; margin-bottom: .9rem; }
   #transfer textarea { width: 100%; font: .75rem/1.4 ui-monospace, monospace; padding: .5rem; border: 1px solid var(--line);
                        border-radius: .5rem; background: var(--soft); color: inherit; resize: vertical; }
+  /* several images at once: one row per image */
+  #batch { display: grid; gap: .9rem; }
+  #batch .batch-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  #batch .batch-head h2 { margin: 0 auto 0 0; }
+  #batch-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+  #batch-list li { display: grid; grid-template-columns: 3.5rem 1fr auto; gap: .75rem; align-items: center;
+                   padding: .5rem; border: 1px solid var(--line); border-radius: .5rem; }
+  #batch-list .thumb { width: 3.5rem; height: 3.5rem; display: grid; place-items: center; overflow: hidden;
+                       border-radius: .375rem; background: var(--soft); color: var(--muted); }
+  #batch-list .thumb canvas { display: block; max-width: 100%; max-height: 100%; }
+  #batch-list .thumb svg { width: 1.4rem; height: 1.4rem; }
+  #batch-list .meta { min-width: 0; font-size: .8rem; line-height: 1.4; }
+  #batch-list .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #batch-list .state { color: var(--muted); overflow-wrap: anywhere; }
+  #batch-list .state.error { color: #e0454f; }
+  #batch-list .state.warn { color: #b7791f; }
+  #batch-list .acts { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
+  #batch-list .act { flex: none; }
+  #batch-list .side { display: flex; gap: .4rem; align-items: center; }
+  #batch-list .act.remove { width: 1.95rem; padding: .35rem 0; color: var(--muted); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -97,10 +117,10 @@
     <p>Share images on Freenet: public with a page and a raw image link, or encrypted so only people with the link can see them.</p>
   </header>
 
-  <section id="drop" tabindex="0" role="button" aria-label="Choose an image">
-    <p><strong>Drop an image here</strong>, paste one, or click to choose</p>
+  <section id="drop" tabindex="0" role="button" aria-label="Choose images">
+    <p><strong>Drop images here</strong>, paste them, or click to choose</p>
     <p class="hint" id="drop-hint"></p>
-    <input type="file" id="file" accept="image/*" hidden>
+    <input type="file" id="file" accept="image/*" multiple hidden>
   </section>
 
   <div class="options">
@@ -117,6 +137,16 @@
       <button id="upload" class="primary" disabled>Share on Freenet</button>
       <button id="cancel">Choose another</button>
     </div>
+  </section>
+
+  <section id="batch" class="card" hidden>
+    <div class="batch-head">
+      <h2 id="batch-title">Images</h2>
+      <button id="batch-copy" class="small" title="Copy the page or secret link of every shared image, one per line">Copy all links</button>
+      <button id="batch-clear" class="small" title="Empty this queue. Shared images stay in your list.">Clear</button>
+      <button id="batch-share" class="primary">Share all</button>
+    </div>
+    <ul id="batch-list"></ul>
   </section>
 
   <section id="result" class="card" hidden>
@@ -461,7 +491,7 @@ const viewsLabel = (n) => `${n >= MAX_VIEWS ? `${MAX_VIEWS.toLocaleString()}+` :
 
 let client = null;
 let uploads = null;     // the "uploads" delegate, if the node accepted it
-let lastFile = null;
+let singleFile = null;  // the one image chosen and not shared yet (the batch takes it over)
 let prepared = null;    // { bytes, mime, width, height, bitmap, note }
 let generation = 0;     // bumped per chosen file, so a slow prepare() can't overwrite a newer one
 let sharing = false;
@@ -531,18 +561,21 @@ async function prepare(file) {
            note: `${pixieSize(original.length)} → ${pixieSize(out.bytes.length)} · ${describe(out.mime)} · ${out.width}×${out.height}` };
 }
 
-function drawPreview(bitmap) {
-  const canvas = $("preview-canvas");
-  const scale = Math.min(1, 640 / bitmap.width, 360 / bitmap.height);
+/** Draws `bitmap` into `canvas`, scaled down to fit maxW × maxH. */
+function drawScaled(canvas, bitmap, maxW, maxH) {
+  const scale = Math.min(1, maxW / bitmap.width, maxH / bitmap.height);
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));
   canvas.height = Math.max(1, Math.round(bitmap.height * scale));
   canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return canvas;
 }
+
+const drawPreview = (bitmap) => drawScaled($("preview-canvas"), bitmap, 640, 360);
 
 async function choose(file) {
   if (!file || sharing) return;
   const gen = ++generation;
-  lastFile = file;
+  singleFile = file;
   prepared = null;
   $("result").hidden = true;
   $("upload").disabled = true;
@@ -558,6 +591,7 @@ async function choose(file) {
     setStatus(client ? "Ready to share." : "Waiting for your Freenet node…");
   } catch (err) {
     if (gen !== generation) return;
+    singleFile = null;
     $("preview").hidden = true;
     setStatus(err.message, true);
   }
@@ -579,6 +613,69 @@ async function hasUpload(key) {
 
 const isUncertain = (err) => /timed out|connection closed/i.test(err?.message ?? "");
 
+/**
+ * Uploads one prepared image ({ bytes, mime, width, height }) and saves it to
+ * Pixie's list. Returns { key, file, secret, saved, confirmed }; throws if the
+ * node refused it. Used for one image (share) and for each one of a batch.
+ */
+async function shareImage({ bytes, mime, width, height }, encrypt) {
+  let image, state, secret = null, file = null;
+  if (encrypt) {
+    // pixie_sealed only accepts the pinned viewer; catch a mismatch here with a clear message.
+    if (bytesToHex(blake3(new TextEncoder().encode(TEMPLATES.sealed))) !== TEMPLATES.sealed_blake3) {
+      throw new Error("this page's encrypted-image viewer doesn't match the pinned one (rebuild Pixie)");
+    }
+    const sealed = await pixieSeal({ bytes, mime, width, height, viewer: TEMPLATES.sealed });
+    image = client.contract("pixie_sealed", blake3(sealed.state)); // parameters = BLAKE3(state)
+    state = sealed.state;
+    secret = sealed.secret;
+  } else {
+    // The public viewer finds its counter by this code hash; catch a build mismatch here.
+    if (TEMPLATES.views_code !== FreenetClient.contracts.pixie_views.codeHash) {
+      throw new Error("this page's image viewer was built for another view counter (rebuild Pixie)");
+    }
+    const packed = pixiePack({ bytes, mime, width, height, viewer: TEMPLATES.viewer });
+    image = client.contract("pixie_image", blake3(packed.state));
+    state = packed.state;
+    file = packed.meta.file;
+  }
+  const key = image.idString;
+  const info = encrypt ? { t: Date.now(), e: 1, w: width, h: height, s: bytes.length }
+                       : { t: Date.now(), f: file, w: width, h: height, s: bytes.length };
+
+  // Save the entry first, marked pending (p): if the upload times out but still
+  // completes, an encrypted image's secret is not lost with the page. A public
+  // image shared before has the same key (same bytes): leave its entry alone.
+  const known = await hasUpload(key);
+  const saved = known || await saveUpload(key, secret, { ...info, p: 1 });
+  let confirmed = true;
+  try {
+    await image.put(state, { subscribe: true });
+  } catch (err) {
+    if (!isUncertain(err)) {
+      if (saved && !known) {
+        await uploads.sendText(`remove ${key}`).catch(() => {});
+        await refreshUploads().catch(() => {});
+      }
+      throw err;
+    }
+    confirmed = false; // the node may still finish it
+  }
+  if (confirmed) {
+    if (saved) await saveUpload(key, secret, info);
+    if (!encrypt) {
+      // The view counter: one pixie_views instance per image (parameters = the image's id).
+      try { await client.contract("pixie_views", image.id).put(VIEWS_EMPTY); }
+      catch (err) { console.warn("pixie: couldn't create the view counter:", err.message); }
+    }
+  }
+  return { key, file, secret, saved, confirmed };
+}
+
+const refreshUploadsNoting = () => uploads
+  ? refreshUploads().catch((err) => { $("uploads-note").textContent = `Couldn't load your list: ${err.message}`; })
+  : Promise.resolve();
+
 async function share() {
   if (!prepared || !client || sharing) return;
   sharing = true;
@@ -586,63 +683,14 @@ async function share() {
   $("upload").disabled = true;
   $("cancel").disabled = true;
   const encrypt = $("encrypt").checked;
-  const { bytes, mime, width, height } = prepared;
+  const { bytes, mime } = prepared;
   try {
     setStatus(`${encrypt ? "Encrypting and sharing" : "Sharing"} ${pixieSize(bytes.length)}…`);
-    let image, state, secret = null, file = null;
-    if (encrypt) {
-      // pixie_sealed only accepts the pinned viewer; catch a mismatch here with a clear message.
-      if (bytesToHex(blake3(new TextEncoder().encode(TEMPLATES.sealed))) !== TEMPLATES.sealed_blake3) {
-        throw new Error("this page's encrypted-image viewer doesn't match the pinned one (rebuild Pixie)");
-      }
-      const sealed = await pixieSeal({ bytes, mime, width, height, viewer: TEMPLATES.sealed });
-      image = client.contract("pixie_sealed", blake3(sealed.state)); // parameters = BLAKE3(state)
-      state = sealed.state;
-      secret = sealed.secret;
-    } else {
-      // The public viewer finds its counter by this code hash; catch a build mismatch here.
-      if (TEMPLATES.views_code !== FreenetClient.contracts.pixie_views.codeHash) {
-        throw new Error("this page's image viewer was built for another view counter (rebuild Pixie)");
-      }
-      const packed = pixiePack({ bytes, mime, width, height, viewer: TEMPLATES.viewer });
-      image = client.contract("pixie_image", blake3(packed.state));
-      state = packed.state;
-      file = packed.meta.file;
-    }
-    const key = image.idString;
-    const info = encrypt ? { t: Date.now(), e: 1, w: width, h: height, s: bytes.length }
-                         : { t: Date.now(), f: file, w: width, h: height, s: bytes.length };
-
-    // Save the entry first, marked pending (p): if the upload times out but still
-    // completes, an encrypted image's secret is not lost with the page. A public
-    // image shared before has the same key (same bytes): leave its entry alone.
-    const known = await hasUpload(key);
-    const saved = known || await saveUpload(key, secret, { ...info, p: 1 });
-    let confirmed = true;
-    try {
-      await image.put(state, { subscribe: true });
-    } catch (err) {
-      if (!isUncertain(err)) {
-        if (saved && !known) {
-          await uploads.sendText(`remove ${key}`).catch(() => {});
-          await refreshUploads().catch(() => {});
-        }
-        throw err;
-      }
-      confirmed = false; // the node may still finish it
-    }
-    if (confirmed) {
-      if (saved) await saveUpload(key, secret, info);
-      if (!encrypt) {
-        // The view counter: one pixie_views instance per image (parameters = the image's id).
-        try { await client.contract("pixie_views", image.id).put(VIEWS_EMPTY); }
-        catch (err) { console.warn("pixie: couldn't create the view counter:", err.message); }
-      }
-    }
-    showResult({ key, file, secret, preview: encrypt ? URL.createObjectURL(new Blob([bytes], { type: mime })) : null, saved, confirmed });
-    if (gen === generation) $("preview").hidden = true;
-    setStatus(confirmed ? "Shared." : "Your node hasn't confirmed the upload yet; it may still be finishing.", !confirmed);
-    if (uploads) await refreshUploads().catch((err) => { $("uploads-note").textContent = `Couldn't load your list: ${err.message}`; });
+    const done = await shareImage(prepared, encrypt);
+    showResult({ ...done, preview: encrypt ? URL.createObjectURL(new Blob([bytes], { type: mime })) : null });
+    if (gen === generation) { $("preview").hidden = true; singleFile = null; }
+    setStatus(done.confirmed ? "Shared." : "Your node hasn't confirmed the upload yet; it may still be finishing.", !done.confirmed);
+    await refreshUploadsNoting();
   } catch (err) {
     setStatus(`Couldn't share: ${err.message}`, true);
     $("upload").disabled = gen !== generation || !prepared;
@@ -691,6 +739,8 @@ const ICONS = {
   key: ICON('<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14 9l2 2"/>'),
   trash: ICON('<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>'),
   lock: ICON('<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>'),
+  close: ICON('<path d="M6 6l12 12M18 6 6 18"/>'),
+  retry: ICON('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4.5V11h-6.5"/>'),
 };
 
 /** A pill button that copies `text()` and briefly shows "Copied". */
@@ -736,6 +786,290 @@ function forgetButton(key) {
   };
   b.onblur = () => { clearTimeout(timer); reset(); };
   return b;
+}
+
+// ---- several images at once (PX-03) ----
+// One image keeps the preview above. Two or more (dropped, chosen or pasted
+// together, or added to one already chosen) go into a queue: they're prepared
+// one at a time (decoding several large images at once can use a lot of memory
+// on a phone), and "Share all" shares them in order, with the switches as they
+// were when it started. A failed image doesn't stop the rest.
+
+const MAX_BATCH = 50;
+const BATCH_OPEN = ["waiting", "preparing", "ready"]; // states "Share all" picks up
+
+// row: { file, li, state: waiting|preparing|ready|sharing|shared|failed,
+//        gen (bumped to drop a prepare() in flight), item (prepared, without the bitmap),
+//        thumb (canvas), error, failedAt: prepare|share, result (from shareImage), go (in the current run) }
+let batch = [];
+let batchRun = null;   // { encrypt } while "Share all" runs
+let batchWake = null;  // resolves the run's wait for a row to be prepared
+let batchPreparing = false;
+let batchLeftOut = 0;  // files over MAX_BATCH, mentioned until the queue is emptied
+
+function wakeBatch() { const wake = batchWake; batchWake = null; wake?.(); }
+
+/** Files dropped, chosen or pasted. */
+function addFiles(list) {
+  const files = [...list].filter(Boolean);
+  if (!files.length || (sharing && !batch.length)) return; // one image is being shared: as before, wait for it
+  if (!batch.length && files.length === 1) { choose(files[0]); return; }
+  if (!batch.length && singleFile) files.unshift(singleFile); // the image already chosen joins them
+  // Leave the one-image view.
+  generation++;
+  singleFile = null;
+  prepared = null;
+  $("preview").hidden = true;
+  $("result").hidden = true;
+  const room = MAX_BATCH - batch.length;
+  for (const file of files.slice(0, room)) {
+    const row = { file, li: document.createElement("li"), state: "waiting", gen: 0, item: null, thumb: null,
+                  error: "", failedAt: null, result: null, go: false };
+    batch.push(row);
+    renderRow(row);
+  }
+  batchLeftOut += Math.max(0, files.length - room);
+  renderBatch();
+  if (!batchRun) setStatus("Preparing the images…");
+  prepareBatch();
+}
+
+/** Prepares waiting rows, one at a time. */
+async function prepareBatch() {
+  if (batchPreparing) return;
+  batchPreparing = true;
+  try {
+    let row;
+    while ((row = batch.find((r) => r.state === "waiting"))) {
+      const gen = ++row.gen;
+      row.state = "preparing";
+      renderRow(row);
+      renderBatch();
+      let ready = null, error = "";
+      try {
+        const { bitmap, ...item } = await prepare(row.file);
+        ready = { item, thumb: drawScaled(document.createElement("canvas"), bitmap, 112, 112) };
+        bitmap.close?.();
+      } catch (err) { error = err.message; }
+      if (row.gen !== gen || !batch.includes(row)) continue; // removed, or to be prepared again
+      if (ready) Object.assign(row, ready, { state: "ready", error: "", failedAt: null });
+      else Object.assign(row, { state: "failed", error, failedAt: "prepare", item: null });
+      renderRow(row);
+      renderBatch();
+      wakeBatch();
+    }
+  } finally {
+    batchPreparing = false;
+  }
+  if (!batchRun && batch.length) setStatus(...batchStatus());
+}
+
+/** The status line for a queue that isn't being shared: [text, error]. */
+function batchStatus() {
+  const ready = batch.filter((r) => r.state === "ready").length;
+  const failed = batch.filter((r) => r.state === "failed").length;
+  const leftOut = batchLeftOut ? ` Pixie takes up to ${MAX_BATCH} images at a time, so ${batchLeftOut} ${batchLeftOut === 1 ? "was" : "were"} left out.` : "";
+  const text = !client ? "Waiting for your Freenet node…"
+    : ready ? `Ready to share ${ready} ${ready === 1 ? "image" : "images"}.${failed ? ` ${failed} can't be shared (see below).` : ""}`
+    : failed ? `${failed === 1 ? "This image" : "These images"} can't be shared (see below).`
+    : "Ready.";
+  return [text + leftOut, failed > 0 || batchLeftOut > 0];
+}
+
+/** Prepares the unshared rows again (after "Keep the original file" changed). */
+function reprepareBatch() {
+  for (const row of batch) {
+    if (row.state === "sharing" || row.state === "shared") continue;
+    Object.assign(row, { state: "waiting", item: null, error: "", failedAt: null });
+    row.gen++;
+    renderRow(row);
+  }
+  renderBatch();
+  prepareBatch();
+}
+
+/** "Share all": everything not shared or failed yet, in order, including rows still being prepared. */
+function shareBatch() {
+  if (!client) return;
+  for (const row of batch) if (BATCH_OPEN.includes(row.state)) row.go = true;
+  runBatch();
+}
+
+async function runBatch() {
+  if (batchRun || !client) { renderBatch(); return; }
+  batchRun = { encrypt: $("encrypt").checked };
+  sharing = true;
+  renderBatch();
+  try {
+    for (;;) {
+      const row = batch.find((r) => r.go && r.state === "ready");
+      if (row) { await shareRow(row, batchRun.encrypt); continue; }
+      if (!batch.some((r) => r.go && (r.state === "waiting" || r.state === "preparing"))) break;
+      await new Promise((resolve) => { batchWake = resolve; }); // until the next one is prepared
+    }
+  } finally {
+    const ran = batch.filter((r) => r.go);
+    const shared = ran.filter((r) => r.state === "shared");
+    const unconfirmed = shared.filter((r) => !r.result.confirmed).length;
+    const failed = ran.filter((r) => r.state === "failed").length;
+    for (const row of batch) row.go = false;
+    batchRun = null;
+    batchWake = null;
+    sharing = false;
+    renderBatch();
+    if (ran.length) {
+      setStatus([`Shared ${shared.length} of ${ran.length}.`,
+                 unconfirmed ? `${unconfirmed} not confirmed yet; ${unconfirmed === 1 ? "it" : "they"} may still be finishing.` : "",
+                 failed ? `${failed} failed: “Try again” on ${failed === 1 ? "its row" : "their rows"}.` : ""].filter(Boolean).join(" "),
+                unconfirmed + failed > 0);
+    }
+  }
+  await refreshUploadsNoting();
+}
+
+async function shareRow(row, encrypt) {
+  const ran = batch.filter((r) => r.go);
+  const done = ran.filter((r) => r.state === "shared" || r.state === "failed").length;
+  row.state = "sharing";
+  renderRow(row);
+  renderBatch();
+  setStatus(`${encrypt ? "Encrypting and sharing" : "Sharing"} ${done + 1} of ${ran.length} (${pixieSize(row.item.bytes.length)})…`);
+  try {
+    row.result = await shareImage(row.item, encrypt);
+    row.state = "shared";
+    row.item = null; // the bytes aren't needed any more
+  } catch (err) {
+    Object.assign(row, { state: "failed", failedAt: "share", error: `Couldn't share: ${err.message}` });
+  }
+  renderRow(row);
+  renderBatch();
+}
+
+function retryRow(row) {
+  if (row.failedAt === "share" && row.item) {
+    Object.assign(row, { state: "ready", error: "", failedAt: null, go: true });
+    renderRow(row);
+    wakeBatch(); // a run waiting for a row to be prepared can take this one now
+    runBatch();
+  } else {
+    Object.assign(row, { state: "waiting", error: "", failedAt: null, item: null, go: !!batchRun });
+    row.gen++;
+    renderRow(row);
+    renderBatch();
+    prepareBatch();
+  }
+}
+
+function removeRow(row) {
+  if (row.state === "sharing") return;
+  batch = batch.filter((r) => r !== row);
+  row.gen++;
+  renderBatch();
+  wakeBatch(); // the run may have been waiting for this one
+  if (!batch.length) { batchLeftOut = 0; setStatus(client ? "Ready." : ""); }
+}
+
+function clearBatch() {
+  if (batchRun) return;
+  for (const row of batch) row.gen++;
+  batch = [];
+  batchLeftOut = 0;
+  renderBatch();
+  setStatus(client ? "Ready." : "");
+}
+
+/** The link to give out for a shared row: the page, or the secret link of an encrypted image. */
+const rowLink = ({ result: r }) => (r.secret ? sealedUrl(r.key, r.secret) : pageUrl(r.key));
+
+function renderRow(row) {
+  const { result: r } = row;
+  let thumb;
+  if (r) {
+    thumb = document.createElement("a");
+    thumb.href = r.secret ? `/v1/contract/web/${r.key}/#k=${r.secret}` : `/v1/contract/web/${r.key}/`;
+    thumb.title = "Open the page";
+  } else {
+    thumb = document.createElement("div");
+  }
+  thumb.className = "thumb";
+  if (row.thumb) thumb.append(row.thumb);
+  else thumb.innerHTML = ICONS.image;
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  const name = document.createElement("div");
+  name.className = "name";
+  name.textContent = row.file.name || "Pasted image";
+  name.title = name.textContent;
+  const state = document.createElement("div");
+  state.className = "state";
+  const notes = [];
+  if (row.state === "waiting") notes.push("Waiting");
+  if (row.state === "preparing") notes.push("Preparing…");
+  if (row.state === "ready") notes.push(row.item.note);
+  if (row.state === "sharing") notes.push("Sharing…");
+  if (row.state === "failed") { notes.push(row.error); state.classList.add("error"); }
+  if (row.state === "shared") {
+    notes.push(r.secret ? "Shared, encrypted. Anyone with the link can see it; it can't be revoked." : "Shared.");
+    if (!r.confirmed) notes.push("Not confirmed in time; it may still be finishing. Open the link in a while to check.");
+    if (r.secret && !r.saved) notes.push("Not saved in your list (the list isn't available): copy the link now, it can't be recovered later.");
+    if (!r.confirmed || (r.secret && !r.saved)) state.classList.add("warn");
+  }
+  state.textContent = notes.join(" ");
+  meta.append(name, state);
+
+  if (r) {
+    const acts = document.createElement("div");
+    acts.className = "acts";
+    if (r.secret) acts.append(copyButton(ICONS.key, "Secret link", () => sealedUrl(r.key, r.secret), "Copy the link, key included"));
+    else acts.append(copyButton(ICONS.link, "Page", () => pageUrl(r.key), "Copy the page link"),
+                     copyButton(ICONS.image, "Raw", () => pageUrl(r.key) + r.file, "Copy the raw image link"),
+                     copyButton(ICONS.key, "Key", () => r.key, "Copy the key"));
+    meta.append(acts);
+  }
+
+  const side = document.createElement("div");
+  side.className = "side";
+  if (row.state === "failed") {
+    const retry = document.createElement("button");
+    retry.className = "act";
+    retry.innerHTML = ICONS.retry;
+    retry.append("Try again");
+    retry.onclick = () => retryRow(row);
+    side.append(retry);
+  }
+  if (row.state !== "sharing") {
+    const remove = document.createElement("button");
+    remove.className = "act remove";
+    remove.innerHTML = ICONS.close;
+    remove.title = r ? "Remove from this queue. The image stays shared and in your list." : "Remove from this queue";
+    remove.setAttribute("aria-label", "Remove");
+    remove.onclick = () => removeRow(row);
+    side.append(remove);
+  }
+  row.li.replaceChildren(thumb, meta, side);
+}
+
+/** The queue's heading, buttons and order (rows render themselves). */
+function renderBatch() {
+  $("batch").hidden = !batch.length;
+  $("batch-list").replaceChildren(...batch.map((r) => r.li));
+  const count = (...states) => batch.filter((r) => states.includes(r.state)).length;
+  const shared = count("shared");
+  const toShare = batch.filter((r) => BATCH_OPEN.includes(r.state) && !r.go).length;
+  $("batch-title").textContent = `${batch.length} ${batch.length === 1 ? "image" : "images"}${shared ? `, ${shared} shared` : ""}`;
+  const encrypt = batchRun ? batchRun.encrypt : $("encrypt").checked;
+  $("batch-share").textContent = `${encrypt ? "Encrypt and share" : "Share"} ${toShare === 1 && batch.length === 1 ? "it" : "all"}${toShare && toShare < batch.length ? ` (${toShare})` : ""}`;
+  $("batch-share").disabled = !client || !toShare;
+  $("batch-copy").hidden = !shared;
+  $("batch-clear").disabled = !!batchRun;
+  // The switches apply to the whole batch, so they stay as they are while it's shared.
+  $("encrypt").disabled = $("original").disabled = !!batchRun;
+}
+
+async function copyAllLinks() {
+  const links = batch.filter((r) => r.result).map(rowLink);
+  if (links.length) await copy(links.join("\n"), $("batch-copy"));
 }
 
 let keptAlive = false;
@@ -957,13 +1291,13 @@ if (window.parent !== window) {
 
 $("drop").onclick = () => $("file").click();
 $("drop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
-$("file").onchange = () => { choose($("file").files[0]); $("file").value = ""; };
+$("file").onchange = () => { addFiles($("file").files); $("file").value = ""; };
 $("drop").ondragover = (e) => { e.preventDefault(); $("drop").classList.add("over"); };
 $("drop").ondragleave = () => $("drop").classList.remove("over");
-$("drop").ondrop = (e) => { e.preventDefault(); $("drop").classList.remove("over"); choose(e.dataTransfer.files[0]); };
+$("drop").ondrop = (e) => { e.preventDefault(); $("drop").classList.remove("over"); addFiles(e.dataTransfer.files); };
 document.onpaste = (e) => {
-  const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
-  if (file) { e.preventDefault(); choose(file); }
+  const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+  if (files.length) { e.preventDefault(); addFiles(files); }
 };
 // The drop area says what will happen to the file, so it follows "Keep the original file".
 function updateDropHint() {
@@ -972,10 +1306,17 @@ function updateDropHint() {
     : "Compressed to WebP by default (longest side up to 2048 px, about 1 MB; GIFs stay animated). Location, camera data and other metadata is removed.";
 }
 updateDropHint();
-$("original").onchange = () => { updateDropHint(); if (lastFile && !$("preview").hidden) choose(lastFile); };
-$("encrypt").onchange = () => { $("upload").textContent = $("encrypt").checked ? "Encrypt and share" : "Share on Freenet"; };
+$("original").onchange = () => {
+  updateDropHint();
+  if (batch.length) reprepareBatch();
+  else if (singleFile && !$("preview").hidden) choose(singleFile);
+};
+$("encrypt").onchange = () => { $("upload").textContent = $("encrypt").checked ? "Encrypt and share" : "Share on Freenet"; renderBatch(); };
 $("upload").onclick = share;
-$("cancel").onclick = () => { generation++; $("preview").hidden = true; prepared = null; setStatus(client ? "Ready." : ""); $("file").click(); };
+$("cancel").onclick = () => { generation++; $("preview").hidden = true; prepared = null; singleFile = null; setStatus(client ? "Ready." : ""); $("file").click(); };
+$("batch-share").onclick = shareBatch;
+$("batch-clear").onclick = clearBatch;
+$("batch-copy").onclick = copyAllLinks;
 for (const b of document.querySelectorAll("button[data-copy]")) b.onclick = () => copy($(b.dataset.copy).value, b, $(b.dataset.copy));
 $("export").onclick = exportList;
 $("import").onclick = () => openTransfer("import");
@@ -993,7 +1334,9 @@ $("transfer-close").onclick = () => { $("transfer").hidden = true; $("transfer-t
       },
     });
     $("upload").disabled = !prepared;
-    setStatus(prepared ? "Ready to share." : "Ready.");
+    renderBatch();
+    if (batch.length && !batchPreparing) setStatus(...batchStatus());
+    else if (!batch.length) setStatus(prepared ? "Ready to share." : "Ready.");
   } catch (err) {
     setStatus(`Can't reach your Freenet node: ${err.message}`, true);
     return;

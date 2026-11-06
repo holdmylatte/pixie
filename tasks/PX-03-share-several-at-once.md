@@ -1,6 +1,6 @@
 # PX-03: Share several images at once
 
-- **Status:** open
+- **Status:** in progress (built; not yet tried in a browser)
 - **Priority:** P1
 - **Area:** page
 - **Effort:** S to M
@@ -41,6 +41,34 @@ only for one.
 - A single image works exactly as today.
 
 ## Notes
+
+**Done so far (2026-11-06).** In web/index.html: `addFiles` (drop, picker with
+`multiple`, paste), the queue (`batch`, `prepareBatch`, `runBatch`, `shareRow`,
+`renderRow`, `renderBatch`), and `shareImage`, split out of `share()` and used by
+both. Decisions taken:
+
+- One file still goes to the old preview. Two or more open the queue, and an
+  image already chosen (not shared yet) joins it. One file dropped onto an open
+  queue is added to it.
+- "Share all" can be pressed while images are still being prepared: the run
+  shares each one as soon as it's ready. Images added during a run make the button
+  "Share all (n)", which adds them to the same run.
+- Encrypt and Keep original are locked while a run goes (the run keeps the
+  Encrypt setting it started with). Changing Keep original prepares every unshared
+  row again.
+- Up to 50 images in the queue (`MAX_BATCH`); the status line says how many were
+  left out. A shared row drops its bytes.
+- Rows have a remove button (shared images stay in the list), the queue a
+  "Clear". The list is refreshed once per run, not per image, so the view-count
+  GETs don't get between the PUTs.
+
+Verified: `zig build test` and `zig build` (gen checks) pass. The built page's
+script, run in jsc with a fake DOM and node: the queue (prepared one at a time,
+order, failures not stopping the rest, Try again, copy all, add during a run,
+remove while waiting, the 50 cap, Keep original, encrypted runs, unconfirmed
+uploads), and the single-image path through the real `shareImage` (pending
+entry before the PUT, confirmed after, counter, entry removed on refusal).
+Still to do: try the acceptance criteria in a browser against a node.
 
 Prepare images one at a time, not all at once: decoding several large images in
 parallel can use a lot of memory on phones.
