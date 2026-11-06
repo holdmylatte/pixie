@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Album · Pixie</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+  main { width: min(96vw, 1400px); margin: 0 auto; padding: 1.5rem 0 3rem; display: grid; gap: 1rem; }
+  h1 { margin: 0; font-size: 1.4rem; overflow-wrap: anywhere; }
+  .meta { margin: 0; font-size: .85rem; opacity: .7; }
+  #msg.error { color: #e0454f; }
+  #grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: .6rem; }
+  #grid li { aspect-ratio: 1; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, CanvasText 6%, transparent); }
+  #grid button { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: zoom-in;
+                 font: inherit; font-size: .75rem; color: inherit; opacity: .9; }
+  #grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .links { width: min(92vw, 640px); display: grid; grid-template-columns: auto 1fr auto; gap: .4rem .6rem; align-items: center; font-size: .85rem; }
+  input { font: .8rem ui-monospace, monospace; padding: .35rem .5rem; width: 100%; border: 1px solid #8884; border-radius: 4px;
+          background: transparent; color: inherit; }
+  button { font: inherit; padding: .25rem .6rem; border: 1px solid #8886; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+  #box { position: fixed; inset: 0; background: rgb(0 0 0 / .88); color: #fff; display: grid; grid-template-rows: 1fr auto;
+         place-items: center; padding: 1rem; gap: .75rem; }
+  #box img { max-width: 100%; max-height: calc(100vh - 6rem); border-radius: 4px; }
+  #box .bar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: center; align-items: center; font-size: .85rem; }
+  #box button, #box a { color: #fff; border-color: #fff6; }
+  #box a { padding: .25rem .6rem; border: 1px solid #fff6; border-radius: 4px; text-decoration: none; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title" hidden></h1>
+  <p id="msg">Loading the album…</p>
+  <p class="meta" id="count" hidden></p>
+  <ul id="grid"></ul>
+  <div class="links" id="links" hidden>
+    <span>Album</span><input id="link" readonly><button id="copy">Copy</button>
+  </div>
+  <p class="meta" id="note" hidden></p>
+  <p class="meta"><a id="pixie" href="/v1/contract/web/{{pixie_app}}/">Share your own images with Pixie</a></p>
+</main>
+<div id="box" hidden role="dialog" aria-modal="true" aria-label="Image">
+  <img id="box-img" alt="">
+  <div class="bar">
+    <button id="box-prev" aria-label="Previous">←</button>
+    <span id="box-pos"></span>
+    <button id="box-next" aria-label="Next">→</button>
+    <a id="box-open" title="Pixie checks that it's a Pixie image first">Open its page</a>
+    <button id="box-raw" hidden>Copy raw link</button>
+    <button id="box-close">Close</button>
+  </div>
+</div>
+<noscript><p>Viewing an album needs JavaScript.</p></noscript>
+<script src="pixie:freenet.js"></script>
+<script>
+"use strict";
+
+// Format: src/album.zig. This page is the same for every album, and pinned:
+// pixie_album accepts only these exact bytes (with freenet.js and Pixie's id
+// filled in), so editing this file means a new pixie_album contract version.
+// It reads its own album and, for an encrypted album, its images, and nothing
+// else (no counter). An image's page opens through Pixie (#open=), which checks
+// that the key is a Pixie image before going there: this page can't, because the
+// album contract only sees keys.
+
+const MAX_SIDE = 16384;            // common.max_side
+const MAX_IMAGE = 4 * 1024 * 1024; // common.max_image
+const MAX_ITEMS = 1000;            // album.max_items
+const MAX_TITLE = 200;             // album.max_title
+const KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const SECRET = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/; // 32 bytes, canonical base64url
+const FILE = /^image\.(webp|png|jpg|gif|avif)$/;
+const PIXIE = document.getElementById("pixie").getAttribute("href");
+const { base58Decode, base58Encode } = FreenetClient.util;
+
+// Links to Freenet web apps (other apps, or another file of this one): the node's
+// shell runs this page in a sandboxed frame without top-level navigation, and a
+// shell page refuses to be framed (X-Frame-Options: DENY), so a plain link shows
+// a blank page. The shell's "navigate" message does it instead: another app loads
+// in the whole tab, a file of this app in the frame. Ctrl/middle clicks keep
+// opening a new tab, which works. Outside a shell, links work as they are.
+function pixieGo(href) {
+  if (window.parent !== window) window.parent.postMessage({ __freenet_shell__: true, type: "navigate", href }, "*");
+  else location.href = href;
+}
+document.addEventListener("click", (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest ? e.target.closest("a[href]") : null;
+  if (!a || a.target) return;
+  const url = new URL(a.getAttribute("href"), location.href);
+  if (url.host !== location.host || !/^\/v[12]\/contract\/web\//.test(url.pathname)) return;
+  e.preventDefault();
+  pixieGo(url.pathname + url.search + url.hash);
+});
+
+const $ = (id) => document.getElementById(id);
+const fail = (text) => { $("msg").textContent = text; $("msg").className = "error"; $("msg").hidden = false; };
+
+function fromBase64url(s) {
+  if (!SECRET.test(s)) return null;
+  return Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "="), (c) => c.charCodeAt(0));
+}
+
+/** A contract id in its one base58 spelling (32 bytes). */
+function isKey(s) {
+  if (typeof s !== "string" || !KEY.test(s)) return false;
+  try { const b = base58Decode(s); return b.length === 32 && base58Encode(b) === s; } catch { return false; }
+}
+
+/** A title as album.zig's checkTitle allows it. */
+function isTitle(s) {
+  return typeof s === "string" && !/[\u0000-\u001f\u007f]/.test(s) && new TextEncoder().encode(s).length <= MAX_TITLE;
+}
+
+async function deriveKeys(secret, label) {
+  const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]);
+  const derive = async (info) => new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(info) }, base, 256));
+  return { enc: await derive(`${label} key`), commit: await derive(`${label} commit`) };
+}
+
+/**
+ * Opens "<magic> | nonce 12 | commit 32 | AES-256-GCM(plaintext) | tag 16" (album.sealed
+ * or an image's image.sealed). Returns the plaintext, or a reason it can't.
+ */
+async function unseal(blob, magic, label, secret) {
+  if (!blob || blob.length < 52 + 16 || new TextDecoder().decode(blob.subarray(0, 8)) !== magic) return { error: "format" };
+  const keys = await deriveKeys(secret, label);
+  const commit = blob.subarray(20, 52);
+  if (!keys.commit.every((b, i) => b === commit[i])) return { error: "key" };
+  try {
+    const aes = await crypto.subtle.importKey("raw", keys.enc, "AES-GCM", false, ["decrypt"]);
+    return { plain: new Uint8Array(await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: blob.subarray(8, 20), additionalData: blob.subarray(0, 52), tagLength: 128 }, aes, blob.subarray(52))) };
+  } catch {
+    return { error: "damaged" };
+  }
+}
+
+/** [u32 BE length][JSON text][rest]: the text and the rest, or null. */
+function splitPlain(plain) {
+  const len = plain.length >= 4 ? new DataView(plain.buffer, plain.byteOffset).getUint32(0) : Infinity;
+  if (4 + len > plain.length) return null;
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(plain.subarray(4, 4 + len));
+    return { text, value: JSON.parse(text), rest: plain.subarray(4 + len) };
+  } catch { return null; }
+}
+
+function sniff(b) {
+  const at = (off, s) => s.split("").every((c, i) => b[off + i] === c.charCodeAt(0));
+  if (at(0, "RIFF") && at(8, "WEBP")) return "image/webp";
+  if (at(0, "\x89PNG\r\n\x1a\n")) return "image/png";
+  if (at(0, "\xff\xd8\xff")) return "image/jpeg";
+  if (at(0, "GIF87a") || at(0, "GIF89a")) return "image/gif";
+  if (at(4, "ftyp") && (at(8, "avif") || at(8, "avis"))) return "image/avif";
+  return null;
+}
+
+/**
+ * The files in a web-app state ([u64 BE metadata length][metadata][u64 BE archive
+ * length][archive]), the archive being a tar in an .xz of "uncompressed" LZMA2 chunks,
+ * the only kind pixie_album and pixie_sealed accept. (Integrity comes from the
+ * contracts and from AES-GCM, so the xz checksums are skipped.) As in web/sealed.html.
+ */
+function readArchive(state) {
+  const bad = (why) => { throw new Error(why); };
+  const view = new DataView(state.buffer, state.byteOffset, state.byteLength);
+  if (state.length < 16) bad("short state");
+  const metaLen = view.getBigUint64(0);
+  if (metaLen > BigInt(state.length - 16)) bad("short state");
+  const archiveLen = view.getBigUint64(8 + Number(metaLen));
+  if (archiveLen !== BigInt(state.length - 16 - Number(metaLen))) bad("bad archive length");
+  const xz = state.subarray(16 + Number(metaLen));
+  if (xz.length < 13) bad("short archive");
+  const parts = [];
+  let total = 0;
+  for (let pos = 12 + (xz[12] + 1) * 4; ;) {
+    if (pos + 3 > xz.length) bad("truncated archive");
+    const control = xz[pos];
+    if (control === 0x00) break;
+    if (control !== 0x01 && (control !== 0x02 || parts.length === 0)) bad("compressed archive");
+    const n = ((xz[pos + 1] << 8) | xz[pos + 2]) + 1;
+    if (pos + 3 + n > xz.length) bad("truncated archive");
+    parts.push(xz.subarray(pos + 3, pos + 3 + n));
+    total += n;
+    pos += 3 + n;
+  }
+  const tar = new Uint8Array(total);
+  parts.reduce((off, part) => { tar.set(part, off); return off + part.length; }, 0);
+  const ascii = (b) => String.fromCharCode(...b);
+  const field = (b) => ascii(b).replace(/\0+$/, "");
+  const files = new Map();
+  let off = 0;
+  for (; off + 512 <= tar.length; ) {
+    const header = tar.subarray(off, off + 512);
+    if (header.every((x) => x === 0)) break;
+    if (header[156] !== 0x30 || ascii(header.subarray(257, 265)) !== "ustar\x0000") bad("unsupported tar entry");
+    if (!header.subarray(345, 500).every((x) => x === 0)) bad("tar prefix");
+    const name = field(header.subarray(0, 100));
+    const octal = field(header.subarray(124, 136)).trim();
+    if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(name) || !/^[0-7]+$/.test(octal)) bad("bad tar entry");
+    const size = parseInt(octal, 8);
+    if (off + 512 + size > tar.length) bad("truncated tar entry");
+    if (files.has(name)) bad("duplicate tar entry");
+    files.set(name, tar.subarray(off + 512, off + 512 + size));
+    off += 512 + Math.ceil(size / 512) * 512;
+  }
+  if (off + 1024 > tar.length || !tar.subarray(off).every((x) => x === 0)) bad("bad tar end");
+  return files;
+}
+
+/** Items of album.json: [{ key, file, width, height }], or null. (The contract checked it.) */
+function publicItems(bytes) {
+  let album;
+  try { album = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { return null; }
+  if (!album || album.pixie_album !== 1 || !isTitle(album.title) || !Array.isArray(album.items) || album.items.length > MAX_ITEMS) return null;
+  const side = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE;
+  if (!album.items.every((it) => it && isKey(it.key) && typeof it.file === "string" && FILE.test(it.file) && side(it.width) && side(it.height))) return null;
+  return { title: album.title, items: album.items };
+}
+
+/**
+ * The decrypted album: { title, items: [{ key, secret }] }, checked as src/album.zig's
+ * `open` does (the one canonical form, valid values, no key twice, zero padding),
+ * so every reader shows the same album or none.
+ */
+function sealedItems(plain) {
+  const parts = splitPlain(plain);
+  if (!parts || !parts.rest.every((b) => b === 0)) return null;
+  const { text, value: inner } = parts;
+  if (!inner || typeof inner !== "object" || !isTitle(inner.title) || !Array.isArray(inner.items) || inner.items.length > MAX_ITEMS) return null;
+  if (!inner.items.every((it) => it && typeof it === "object" && isKey(it.key) && typeof it.secret === "string" && SECRET.test(it.secret))) return null;
+  if (new Set(inner.items.map((it) => it.key)).size !== inner.items.length) return null;
+  const canonical = JSON.stringify({ title: inner.title, items: inner.items.map((it) => ({ key: it.key, secret: it.secret })) });
+  return text === canonical ? { title: inner.title, items: inner.items } : null;
+}
+
+/** An encrypted image's state -> a blob URL of the image, checked as web/sealed.html does. */
+async function openImage(state, secret) {
+  let blob;
+  try { blob = readArchive(state).get("image.sealed"); } catch { return null; }
+  const { plain } = await unseal(blob, "PXSEALv1", "pixie-sealed v1", secret);
+  const parts = plain && splitPlain(plain);
+  const inner = parts?.value;
+  const side = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE;
+  if (!inner || typeof inner !== "object" || typeof inner.mime !== "string" || !side(inner.width) || !side(inner.height)
+      || !Number.isInteger(inner.size) || inner.size < 1 || inner.size > MAX_IMAGE
+      || parts.text !== JSON.stringify({ mime: inner.mime, width: inner.width, height: inner.height, size: inner.size })) return null;
+  const image = parts.rest.subarray(0, inner.size);
+  if (image.length !== inner.size || sniff(image) !== inner.mime || !parts.rest.subarray(inner.size).every((b) => b === 0)) return null;
+  return URL.createObjectURL(new Blob([image], { type: inner.mime }));
+}
+
+// ---- the page ----
+
+let tiles = [];     // per item: { item, src (once loaded), button }
+let shown = -1;     // the item in the lightbox
+let client = null;
+
+/** Pixie's address for opening an item: it checks the key first. */
+const openLink = (item) => `${PIXIE}#open=${item.key}${item.secret ? `&k=${item.secret}` : ""}`;
+const rawLink = (item) => `${location.protocol}//${location.host}/v1/contract/web/${item.key}/${item.file}`;
+
+function show(i) {
+  const tile = tiles[i];
+  if (!tile?.src) return;
+  shown = i;
+  $("box-img").src = tile.src;
+  $("box-pos").textContent = `${i + 1} / ${tiles.length}`;
+  $("box-open").href = openLink(tile.item);
+  $("box-raw").hidden = !tile.item.file;
+  $("box").hidden = false;
+  $("box-close").focus();
+}
+
+function close() {
+  $("box").hidden = true;
+  tiles[shown]?.button.focus();
+  shown = -1;
+}
+
+function step(d) {
+  for (let i = shown + d; i >= 0 && i < tiles.length; i += d) if (tiles[i].src) return show(i);
+}
+
+$("box-prev").onclick = () => step(-1);
+$("box-next").onclick = () => step(1);
+$("box-close").onclick = close;
+$("box").onclick = (e) => { if (e.target === $("box")) close(); };
+$("box-raw").onclick = () => navigator.clipboard?.writeText(rawLink(tiles[shown].item)).then(() => { $("box-raw").textContent = "Copied"; }, () => {});
+document.addEventListener("keydown", (e) => {
+  if ($("box").hidden) return;
+  if (e.key === "Escape") close();
+  if (e.key === "ArrowLeft") step(-1);
+  if (e.key === "ArrowRight") step(1);
+});
+
+function tile(item, i) {
+  const li = document.createElement("li");
+  const button = document.createElement("button");
+  button.setAttribute("aria-label", `Image ${i + 1}`);
+  button.onclick = () => show(i);
+  li.append(button);
+  return { item, src: null, button, li };
+}
+
+/** Puts the image into its tile. */
+function fill(t, src, width, height) {
+  t.src = src;
+  const img = document.createElement("img");
+  img.alt = "";
+  img.loading = "lazy"; // a public album can have 1000 images
+  img.decoding = "async";
+  if (width) { img.width = width; img.height = height; }
+  img.src = src;
+  t.button.replaceChildren(img);
+}
+
+/** Encrypted items: fetched and decrypted when they scroll into view, one at a time. */
+function loadSealedLazily() {
+  const queue = [];
+  let busy = false;
+  const next = async () => {
+    if (busy) return;
+    busy = true;
+    while (queue.length) {
+      const t = queue.shift();
+      let src = null;
+      try {
+        const state = await client.contractAt(t.item.key).get();
+        if (state) src = await openImage(state, fromBase64url(t.item.secret));
+        if (!src) t.button.textContent = state ? "Can't show this image" : "Not found on Freenet";
+      } catch {
+        t.button.textContent = "Couldn't load this image";
+      }
+      if (src) fill(t, src);
+    }
+    busy = false;
+  };
+  const seen = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      seen.unobserve(e.target);
+      queue.push(tiles.find((t) => t.li === e.target));
+    }
+    next();
+  }, { rootMargin: "400px" });
+  for (const t of tiles) seen.observe(t.li);
+}
+
+// A different key in the same tab (the shell forwards fragment changes): start over.
+window.addEventListener("hashchange", () => location.reload());
+window.addEventListener("pagehide", () => client?.close());
+
+(async () => {
+  const p = location.pathname.split("/");
+  if (p[1] !== "v1" || p[2] !== "contract" || p[3] !== "web" || !p[4]) return fail("Open this page through a Freenet node.");
+  const albumKey = p[4];
+  const k = new URLSearchParams(location.hash.slice(1)).get("k");
+
+  let state;
+  try {
+    client = await FreenetClient.connect({ reconnect: false });
+    state = await client.contractAt(albumKey).get();
+  } catch (err) {
+    return fail(`Couldn't load the album: ${err.message}`);
+  }
+  if (!state) return fail("Couldn't find this album on Freenet.");
+  let files;
+  try { files = readArchive(state); } catch { return fail("This isn't a Pixie album."); }
+
+  let album, encrypted = false;
+  if (files.has("album.json")) {
+    album = publicItems(files.get("album.json"));
+    client.close(); // a public album's images come as plain <img>
+    client = null;
+  } else if (files.has("album.sealed")) {
+    encrypted = true;
+    const secret = k && fromBase64url(k);
+    if (!secret) return fail("This album is encrypted, and the link is missing its key (the part after #k=). Ask for the full link.");
+    if (!crypto.subtle) return fail("This browser can't decrypt albums here (WebCrypto is unavailable).");
+    const opened = await unseal(files.get("album.sealed"), "PXALBMv1", "pixie-album v1", secret);
+    if (opened.error === "key") return fail("This link's key doesn't belong to this album.");
+    if (!opened.plain) return fail("The album couldn't be decrypted: it's damaged or the key is wrong.");
+    album = sealedItems(opened.plain);
+  }
+  if (!album) return fail("This isn't a valid Pixie album.");
+
+  document.title = album.title ? `${album.title} · Pixie` : "Album · Pixie";
+  $("title").textContent = album.title || "Album";
+  $("title").hidden = false;
+  $("msg").hidden = true;
+  const n = album.items.length;
+  $("count").textContent = `${n} ${n === 1 ? "image" : "images"}${encrypted ? " · encrypted" : ""}`;
+  $("count").hidden = false;
+  tiles = album.items.map(tile);
+  $("grid").replaceChildren(...tiles.map((t) => t.li));
+  if (encrypted) loadSealedLazily();
+  else for (const t of tiles) fill(t, `/v1/contract/web/${t.item.key}/${t.item.file}`, t.item.width, t.item.height);
+
+  $("link").value = `${location.protocol}//${location.host}/v1/contract/web/${albumKey}/${encrypted ? `#k=${k}` : ""}`;
+  $("links").hidden = false;
+  $("note").textContent = encrypted
+    ? "Encrypted: only people with this exact link can see the album and its images. The owner can change it; it can't be revoked."
+    : "Anyone on Freenet can open this album. Its owner can add, remove and reorder images.";
+  $("note").hidden = false;
+  $("copy").onclick = () => {
+    $("link").select();
+    navigator.clipboard?.writeText($("link").value).then(() => { $("copy").textContent = "Copied"; }, () => {});
+  };
+})();
+</script>
+</body>
+</html>

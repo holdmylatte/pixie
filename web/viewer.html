@@ -34,6 +34,26 @@
 "use strict";
 const { blake3, concatBytes, hexToBytes, base58Decode } = FreenetClient.util;
 
+// Links to Freenet web apps (other apps, or another file of this one): the node's
+// shell runs this page in a sandboxed frame without top-level navigation, and a
+// shell page refuses to be framed (X-Frame-Options: DENY), so a plain link shows
+// a blank page. The shell's "navigate" message does it instead: another app loads
+// in the whole tab, a file of this app in the frame. Ctrl/middle clicks keep
+// opening a new tab, which works. Outside a shell, links work as they are.
+function pixieGo(href) {
+  if (window.parent !== window) window.parent.postMessage({ __freenet_shell__: true, type: "navigate", href }, "*");
+  else location.href = href;
+}
+document.addEventListener("click", (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest ? e.target.closest("a[href]") : null;
+  if (!a || a.target) return;
+  const url = new URL(a.getAttribute("href"), location.href);
+  if (url.host !== location.host || !/^\/v[12]\/contract\/web\//.test(url.pathname)) return;
+  e.preventDefault();
+  pixieGo(url.pathname + url.search + url.hash);
+});
+
 // Works without JavaScript too: the image and its link are plain HTML.
 
 const VIEWS_CODE = "{{views_code}}"; // code hash of the pixie_views contract (filled in at build time)

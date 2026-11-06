@@ -21,6 +21,13 @@ your own node.
 Links look like `http://127.0.0.1:7509/v1/contract/web/<key>/`. A recipient
 opens the same path on their own node.
 
+**Albums** put several images under one link: **New album** in your list, pick
+images, give it a title. Public albums hold public images; encrypted albums hold
+encrypted images, and their link opens all of them. You can add, remove and
+reorder images later; the link stays the same. When you share several images
+at once, turn on **One album** to get them under one link as well. Only your node can change your
+albums (it keeps their keys; **Export list** includes them, so keep it private).
+
 ## Build
 
 You need [Zig 0.17](https://ziglang.org/download/) and

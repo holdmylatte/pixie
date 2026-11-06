@@ -42,6 +42,12 @@ pub fn build(b: *std.Build) void {
     const pages = generate(b, dep, gen, views, freenet.addAppId(b, dep, signing_key));
     const image = imageContract(b, dep, pages.public_viewer);
     const sealed = sealedContract(b, dep, pages.sealed_viewer);
+    // Albums (PX-02): the contract, and the delegate that keeps their keys.
+    const album = albumContract(b, dep, pages.album_viewer);
+    const albums = freenet.addDelegate(b, dep, .{
+        .name = "albums",
+        .root_source_file = b.path("src/albums.zig"),
+    });
 
     // Every module against release/hashes.txt (a changed module is a new key;
     // AGENTS.md, "Releases"), and for the page the uploads delegates of earlier
@@ -56,7 +62,8 @@ pub fn build(b: *std.Build) void {
     release.addFileArg(b.path("release/hashes.txt"));
     const previous = release.addOutputFileArg("previous.js");
     release.addArtifactArg2(uploads, .{ .prefix = "uploads=" });
-    for ([_]*std.Build.Step.Compile{ image, sealed, views }) |c| release.addArtifactArg2(c, .{ .prefix = b.fmt("{s}=", .{c.name}) });
+    release.addArtifactArg2(albums, .{ .prefix = "albums=" });
+    for ([_]*std.Build.Step.Compile{ image, sealed, views, album }) |c| release.addArtifactArg2(c, .{ .prefix = b.fmt("{s}=", .{c.name}) });
 
     // Its own contract is the library's web container: a site signed by the
     // key `fdev website init pixie` made. That gives Pixie an id that stays the
@@ -64,8 +71,8 @@ pub fn build(b: *std.Build) void {
     const app = freenet.addWebApp(b, dep, .{
         .page = pages.page,
         .signing_key = signing_key,
-        .delegates = &.{uploads},
-        .contracts = &.{ image, sealed, views },
+        .delegates = &.{ uploads, albums },
+        .contracts = &.{ image, sealed, views, album },
         .files = &.{.{ .name = "previous.js", .path = previous }},
     });
     release.addArtifactArg2(app.contract, .{ .prefix = "site=" });
@@ -76,12 +83,14 @@ pub fn build(b: *std.Build) void {
     // `zig build test` works without the signing key.
     const test_pages = generate(b, dep, gen, views, b.addWriteFiles().add("app_id.txt", "11111111111111111111111111111111"));
     const test_step = b.step("test", "Run unit tests and Wasm ABI checks");
+    const album_viewer = test_pages.album_viewer;
     freenet.addTests(b, dep, test_step, .{
-        .sources = &.{ b.path("src/views.zig"), b.path("src/uploads.zig") },
-        .delegates = &.{uploads},
+        .sources = &.{ b.path("src/views.zig"), b.path("src/uploads.zig"), b.path("src/albums.zig") },
+        .delegates = &.{ uploads, albums },
         .contracts = &.{
             imageContract(b, dep, test_pages.public_viewer),
             sealedContract(b, dep, test_pages.sealed_viewer),
+            albumContract(b, dep, album_viewer),
             views,
             app.contract,
         },
@@ -106,6 +115,15 @@ pub fn build(b: *std.Build) void {
         },
     }) });
     test_step.dependOn(&b.addRunArtifact(sealed_tests).step);
+    const album_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/album.zig"),
+        .target = b.graph.host,
+        .imports = &.{
+            .{ .name = "freenet", .module = dep.module("freenet") },
+            .{ .name = "album_viewer", .module = album_viewer },
+        },
+    }) });
+    test_step.dependOn(&b.addRunArtifact(album_tests).step);
     const gen_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("tools/gen_page.zig"),
         .target = b.graph.host,
@@ -124,6 +142,8 @@ const Pages = struct {
     page: std.Build.LazyPath,
     sealed_viewer: *std.Build.Module,
     public_viewer: *std.Build.Module,
+    /// The album page and its hash (pixie_album accepts only that page).
+    album_viewer: *std.Build.Module,
 };
 
 /// Runs tools/gen_page.zig with Pixie's id from `app_id` (a text file, base58).
@@ -132,6 +152,7 @@ fn generate(b: *std.Build, dep: *std.Build.Dependency, gen: *std.Build.Step.Comp
     run.addFileArg2(b.path("web/index.html"), .{});
     run.addFileArg2(b.path("web/viewer.html"), .{});
     run.addFileArg2(b.path("web/sealed.html"), .{});
+    run.addFileArg2(b.path("web/album.html"), .{});
     run.addFileArg2(dep.path("js/freenet.js"), .{});
     run.addFileArg2(b.path("build.zig.zon"), .{}); // .version, shown next to the logo
     run.addArtifactArg2(views, .{});
@@ -140,6 +161,7 @@ fn generate(b: *std.Build, dep: *std.Build.Dependency, gen: *std.Build.Step.Comp
         .page = run.addOutputFileArg2("index.html", .{}),
         .sealed_viewer = b.createModule(.{ .root_source_file = run.addOutputFileArg2("sealed_viewer.zig", .{}) }),
         .public_viewer = b.createModule(.{ .root_source_file = run.addOutputFileArg2("public_viewer.zig", .{}) }),
+        .album_viewer = b.createModule(.{ .root_source_file = run.addOutputFileArg2("album_viewer.zig", .{}) }),
     };
 }
 
@@ -154,5 +176,12 @@ fn imageContract(b: *std.Build, dep: *std.Build.Dependency, public_viewer: *std.
 fn sealedContract(b: *std.Build, dep: *std.Build.Dependency, sealed_viewer: *std.Build.Module) *std.Build.Step.Compile {
     const c = freenet.addContract(b, dep, .{ .name = "pixie_sealed", .root_source_file = b.path("src/sealed.zig") });
     c.root_module.addImport("sealed_viewer", sealed_viewer);
+    return c;
+}
+
+/// One instance per album (see src/album.zig).
+fn albumContract(b: *std.Build, dep: *std.Build.Dependency, album_viewer: *std.Build.Module) *std.Build.Step.Compile {
+    const c = freenet.addContract(b, dep, .{ .name = "pixie_album", .root_source_file = b.path("src/album.zig") });
+    c.root_module.addImport("album_viewer", album_viewer);
     return c;
 }

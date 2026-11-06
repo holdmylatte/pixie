@@ -7,7 +7,7 @@
 //! contract or delegate (AGENTS.md, "Releases"). hashes.txt records each
 //! module's code hash as released on the real network (`current <name>
 //! <hash>`), and the uploads delegates and pixie_image contracts of earlier
-//! releases, newest first (`previous uploads|pixie_image <hash> <note>`).
+//! releases, newest first (`previous <module> <hash> <note>`, for the modules in `with_previous`).
 //!
 //! A release build (`zig build -Drelease`) fails when a module doesn't match
 //! its `current` line, and says what the change means, so no release changes a
@@ -28,6 +28,9 @@ const Hex = [64]u8;
 const with_previous = [_]struct { name: []const u8, js: []const u8, about: []const u8 }{
     .{ .name = "uploads", .js = "PIXIE_PREVIOUS_UPLOADS", .about = "uploads delegates (the page carries their entries over: carryOver)" },
     .{ .name = "pixie_image", .js = "PIXIE_PREVIOUS_IMAGES", .about = "pixie_image contracts (the page accepts their images for \"Keep this image\")" },
+    .{ .name = "pixie_sealed", .js = "PIXIE_PREVIOUS_SEALED", .about = "pixie_sealed contracts (the page opens their images for an album: #open=)" },
+    .{ .name = "albums", .js = "PIXIE_PREVIOUS_ALBUMS_DELEGATES", .about = "albums delegates (the page carries their album keys over)" },
+    .{ .name = "pixie_album", .js = "PIXIE_PREVIOUS_ALBUM_CODES", .about = "pixie_album contracts (the page finds the keys of their albums)" },
 };
 
 const Registry = struct {
@@ -121,6 +124,17 @@ fn meaning(name: []const u8) []const u8 {
     \\`previous uploads <released hash> <note>` above the older ones, and add
     \\`current uploads <built hash>`.
     ;
+    if (eq(u8, name, "albums")) return
+    \\The albums delegate is new, with empty storage, and an album whose key isn't
+    \\carried over can never be changed again. Turn the `current albums` line into
+    \\`previous albums <released hash> <note>` above the older ones, and add
+    \\`current albums <built hash>`.
+    ;
+    if (eq(u8, name, "pixie_album")) return
+    \\Albums made from now on get ids under the new code. Albums already made keep
+    \\their code, and their owners can still change them. If the change is
+    \\intended, set `current pixie_album <built hash>`.
+    ;
     if (eq(u8, name, "site")) return
     \\The web container (from freenet-zig, or a different Zig version) changed, so
     \\Pixie gets a new id: a new URL, and every delegate a new key. The previous
@@ -190,7 +204,7 @@ fn parse(gpa: Allocator, text: []const u8) !Registry {
             };
             try list.append(gpa, hash);
         } else {
-            complain("line {d}: expected `current <name> <hash>` or `previous uploads|pixie_image <hash> <note>`\n", .{number});
+            complain("line {d}: expected `current <name> <hash>` or `previous uploads|pixie_image|pixie_sealed|albums|pixie_album <hash> <note>`\n", .{number});
             return error.InvalidRegistry;
         }
     }
@@ -214,7 +228,8 @@ test "parse: current and previous lines, comments, mistakes" {
     try std.testing.expectError(error.InvalidRegistry, parse(a, "current uploads " ++ @as([64]u8, @splat('A')) ++ "\n"));
     try std.testing.expectError(error.InvalidRegistry, parse(a, "current uploads " ++ h1 ++ "\ncurrent uploads " ++ h2 ++ "\n"));
     try std.testing.expectError(error.InvalidRegistry, parse(a, "current uploads " ++ h1 ++ "\nprevious uploads " ++ h1 ++ "\n"));
-    try std.testing.expectError(error.InvalidRegistry, parse(a, "previous pixie_sealed " ++ h1 ++ "\n"));
+    try std.testing.expectError(error.InvalidRegistry, parse(a, "previous pixie_views " ++ h1 ++ "\n"));
+    _ = try parse(a, "previous albums " ++ h1 ++ " 1.3.0\n");
     try std.testing.expectError(error.InvalidRegistry, parse(a, "previous pixie_image " ++ h1 ++ "\nprevious pixie_image " ++ h1 ++ "\n"));
     try std.testing.expectError(error.InvalidRegistry, parse(a, "current pixie_image " ++ h1 ++ "\nprevious pixie_image " ++ h1 ++ "\n"));
 }
@@ -228,11 +243,13 @@ test "previousJs: newest first, and the released module first in a test build" {
     const h3: [64]u8 = @splat('3');
     const h4: [64]u8 = @splat('4');
     const reg = try parse(a, "current uploads " ++ h1 ++ "\nprevious uploads " ++ h2 ++ "\ncurrent pixie_image " ++ h3 ++ "\n");
-    const js = try previousJs(a, reg, .{ h1, h3 }); // the released build
+    const js = try previousJs(a, reg, .{ h1, h3, null, null, null }); // the released build (no albums yet)
     try std.testing.expect(std.mem.indexOf(u8, js, &h1) == null);
     try std.testing.expect(std.mem.indexOf(u8, js, "PIXIE_PREVIOUS_UPLOADS = [\n  \"" ++ h2 ++ "\",\n];\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, js, "PIXIE_PREVIOUS_IMAGES = [\n];\n") != null);
-    const test_js = try previousJs(a, reg, .{ h4, h4 }); // both changed
+    try std.testing.expect(std.mem.indexOf(u8, js, "PIXIE_PREVIOUS_ALBUMS_DELEGATES = [\n];\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, js, "PIXIE_PREVIOUS_ALBUM_CODES = [\n];\n") != null);
+    const test_js = try previousJs(a, reg, .{ h4, h4, h4, h4, h4 }); // all changed
     try std.testing.expect(std.mem.indexOf(u8, test_js, "PIXIE_PREVIOUS_UPLOADS = [\n  \"" ++ h1 ++ "\",\n  \"" ++ h2 ++ "\",\n];\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, test_js, "PIXIE_PREVIOUS_IMAGES = [\n  \"" ++ h3 ++ "\",\n];\n") != null);
 }

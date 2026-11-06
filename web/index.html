@@ -77,9 +77,11 @@
                   border: 1px solid var(--line); border-radius: 999px; background: transparent; color: inherit;
                   font-size: .75rem; font-weight: 600; white-space: nowrap; transition: border-color .15s, color .15s, background .15s; }
   .act svg { width: .9rem; height: .9rem; flex: none; }
+  .act > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* a label too long for its card ends in "…" */
   .act:hover, .act:focus-visible { border-color: var(--logo); color: var(--logo); outline: none; }
   .act.done { border-color: transparent; color: var(--logo); background: color-mix(in srgb, var(--logo) 14%, transparent); }
   #uploads .act.forget { flex: none; width: 1.95rem; padding: .35rem 0; color: var(--muted); }
+  #uploads .act.icon { flex: none; width: 1.95rem; padding: .35rem 0; }
   #uploads .act.forget:hover, #uploads .act.forget:focus-visible { border-color: #e0454f; color: #e0454f; }
   #uploads .act.forget.confirm { width: auto; padding: .35rem .7rem; border-color: #e0454f; background: #e0454f; color: #fff; }
   @media (prefers-color-scheme: dark) {
@@ -95,6 +97,9 @@
   #batch { display: grid; gap: .9rem; }
   #batch .batch-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
   #batch .batch-head h2 { margin: 0 auto 0 0; }
+  #batch .album-row { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
+  #batch-album-title { font: inherit; font-size: .85rem; padding: .3rem .5rem; flex: 1 1 12rem; min-width: 0;
+                       border: 1px solid var(--line); border-radius: .375rem; background: var(--soft); color: inherit; }
   #batch-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
   #batch-list li { display: grid; grid-template-columns: 3.5rem 1fr auto; gap: .75rem; align-items: center;
                    padding: .5rem; border: 1px solid var(--line); border-radius: .5rem; }
@@ -111,6 +116,24 @@
   #batch-list .act { flex: none; }
   #batch-list .side { display: flex; gap: .4rem; align-items: center; }
   #batch-list .act.remove { width: 1.95rem; padding: .35rem 0; color: var(--muted); }
+  /* albums (PX-02): the editor, picking images from the list, album cards */
+  #album { display: grid; gap: .75rem; margin-bottom: .9rem; }
+  #album h2 { margin: 0; }
+  #album label.field { display: grid; gap: .25rem; font-size: .85rem; }
+  #album input[type=text] { font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: .375rem; background: var(--soft); color: inherit; }
+  #album .kind { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; font-size: .9rem; }
+  #album-items { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; max-height: 22rem; overflow: auto; }
+  #album-items li { display: grid; grid-template-columns: 2.5rem 1fr auto; gap: .6rem; align-items: center; padding: .3rem; border: 1px solid var(--line); border-radius: .4rem; font-size: .8rem; }
+  #album-items .thumb { width: 2.5rem; height: 2.5rem; border-radius: .3rem; overflow: hidden; background: var(--soft); display: grid; place-items: center; color: var(--logo); }
+  #album-items .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #album-items .thumb svg { width: 1.2rem; height: 1.2rem; }
+  #album-items .side { display: flex; gap: .3rem; }
+  #album-items .act { flex: none; width: 1.95rem; padding: .3rem 0; }
+  #album-error { color: #e0454f; margin: 0; }
+  #pick-bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .9rem; padding: .75rem 1rem; }
+  #pick-bar span { margin-right: auto; font-size: .9rem; }
+  #uploads li.unpickable { opacity: .4; }
+  #uploads li.picked { outline: 2px solid var(--logo); outline-offset: -2px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -122,7 +145,7 @@
   </header>
 
   <section id="keep" class="card" hidden aria-live="polite">
-    <h2>Keep this image</h2>
+    <h2 id="keep-heading">Keep this image</h2>
     <a id="keep-open" hidden><img id="keep-img" alt="The image you were asked to keep"></a>
     <p id="keep-meta" class="hint" hidden></p>
     <p id="keep-text"></p>
@@ -161,6 +184,12 @@
       <button id="batch-clear" class="small" title="Empty this queue. Shared images stay in your list.">Clear</button>
       <button id="batch-share" class="primary">Share all</button>
     </div>
+    <div class="album-row" id="batch-album-row" hidden>
+      <label class="opt" title="When they're shared, put them in one album: one link for all of them">
+        <input type="checkbox" class="switch" role="switch" id="batch-album"><span>One album</span></label>
+      <input type="text" id="batch-album-title" maxlength="200" placeholder="Album title (optional)" autocomplete="off" hidden>
+      <button id="batch-album-copy" class="small" hidden>Copy album link</button>
+    </div>
     <ul id="batch-list"></ul>
   </section>
 
@@ -185,6 +214,7 @@
   <section>
     <h2>Your uploads</h2>
     <div class="list-tools" id="list-tools" hidden>
+      <button id="new-album" class="small" title="An album of images from your list, under one link you can add to later">New album</button>
       <button id="export" class="small">Export list</button>
       <button id="import" class="small">Import list</button>
     </div>
@@ -197,6 +227,27 @@
         <button id="transfer-close" class="small">Close</button>
       </div>
     </div>
+    <div id="album" class="card" hidden>
+      <h2 id="album-heading">New album</h2>
+      <label class="field">Title <input type="text" id="album-title" maxlength="200" placeholder="Optional" autocomplete="off"></label>
+      <div class="kind" id="album-kind">
+        <label><input type="radio" name="album-kind" value="public" checked> Public: anyone with Freenet can open it</label>
+        <label><input type="radio" name="album-kind" value="sealed"> Encrypted: only people with its link</label>
+      </div>
+      <p class="hint" id="album-kind-note"></p>
+      <ol id="album-items"></ol>
+      <p id="album-error" hidden></p>
+      <div class="row">
+        <button id="album-pick" class="small">Add images from your list</button>
+        <button id="album-save" class="primary">Create album</button>
+        <button id="album-cancel">Cancel</button>
+      </div>
+    </div>
+    <div id="pick-bar" class="card" hidden>
+      <span id="pick-count"></span>
+      <button id="pick-done" class="small primary">Add to the album</button>
+      <button id="pick-cancel" class="small">Cancel</button>
+    </div>
     <ul id="uploads"></ul>
     <p id="uploads-note" class="hint">Kept privately on your own node.</p>
   </section>
@@ -207,7 +258,7 @@
 <script src="previous.js"></script>
 <script>
 "use strict";
-const { blake3, base58Decode, bytesToHex, hexToBytes } = FreenetClient.util;
+const { blake3, base58Decode, base58Encode, bytesToHex, hexToBytes, concatBytes } = FreenetClient.util;
 
 // ---- packing: builds image states (keep in sync with src/image.zig and src/sealed.zig) ----
 
@@ -415,6 +466,112 @@ async function pixieSeal({ bytes, mime, width, height, viewer },
   return { state: pixieState(new Uint8Array(0), archive), blob, secret: pixieBase64url(secret) };
 }
 
+// ---- albums (src/album.zig) ----
+
+const PIXIE_ALBUM_MAX_ITEMS = 1000; // max_items in src/album.zig
+const PIXIE_ALBUM_MAX_TITLE = 200;  // max_title in src/album.zig
+
+/** A title album.zig accepts: at most 200 bytes of UTF-8, no control characters. */
+function pixieAlbumTitleOk(title) {
+  return typeof title === "string" && !/[\u0000-\u001f\u007f]/.test(title)
+    && new TextEncoder().encode(title).length <= PIXIE_ALBUM_MAX_TITLE;
+}
+
+/** album.json, in the one form pixie_album accepts (JSON.stringify writes exactly albumJson's bytes). */
+function pixieAlbumJson(title, items) {
+  return JSON.stringify({ pixie_album: 1, title, items: items.map(({ key, file, width, height }) => ({ key, file, width, height })) });
+}
+
+async function pixieHkdfKeys(secret, label) {
+  const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]);
+  const derive = async (info) => new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(info) }, base, 256));
+  return { enc: await derive(`${label} key`), commit: await derive(`${label} commit`) };
+}
+
+/**
+ * album.sealed for an encrypted album: "PXALBMv1" | nonce | commit | AES-256-GCM | tag, over
+ * [u32 BE inner length][{"title","items":[{"key","secret"}]}][zero padding to a Padmé length].
+ * `nonce` is only passed by tests; every version of an album gets a new one.
+ */
+async function pixieAlbumSeal(title, items, secret, nonce = crypto.getRandomValues(new Uint8Array(12))) {
+  if (!crypto.subtle) throw new Error("this browser can't encrypt here (WebCrypto is unavailable)");
+  const enc = new TextEncoder();
+  const inner = enc.encode(JSON.stringify({ title, items: items.map(({ key, secret }) => ({ key, secret })) }));
+  const plain = new Uint8Array(pixiePadme(4 + inner.length));
+  new DataView(plain.buffer).setUint32(0, inner.length);
+  plain.set(inner, 4);
+  const keys = await pixieHkdfKeys(secret, "pixie-album v1");
+  const header = new Uint8Array(52);
+  header.set(enc.encode("PXALBMv1"), 0);
+  header.set(nonce, 8);
+  header.set(keys.commit, 20);
+  const aes = await crypto.subtle.importKey("raw", keys.enc, "AES-GCM", false, ["encrypt"]);
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: header, tagLength: 128 }, aes, plain));
+  return pixieConcat([header, ciphertext]);
+}
+
+/** The decrypted contents of album.sealed: { title, items: [{ key, secret }] }. Throws if the secret is wrong. */
+async function pixieAlbumOpen(blob, secret) {
+  const keys = await pixieHkdfKeys(secret, "pixie-album v1");
+  if (!blob || blob.length < 68 || !keys.commit.every((b, i) => b === blob[20 + i])) throw new Error("this album's key doesn't open it");
+  const aes = await crypto.subtle.importKey("raw", keys.enc, "AES-GCM", false, ["decrypt"]);
+  const plain = new Uint8Array(await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: blob.subarray(8, 20), additionalData: blob.subarray(0, 52), tagLength: 128 }, aes, blob.subarray(52)));
+  const len = new DataView(plain.buffer).getUint32(0);
+  return JSON.parse(new TextDecoder().decode(plain.subarray(4, 4 + len)));
+}
+
+/** The album's metadata: "PXALBUM1" | version u32 BE | signature (64 bytes). */
+function pixieAlbumMeta(version, signature) {
+  const meta = new Uint8Array(76);
+  meta.set(new TextEncoder().encode("PXALBUM1"), 0);
+  new DataView(meta.buffer).setUint32(8, version);
+  meta.set(signature, 12);
+  return meta;
+}
+
+/** The archive of an album: its page (the pinned one) and album.json or album.sealed. */
+function pixieAlbumArchive(page, name, data) {
+  return pixieXzStore(pixieTar([{ name: "index.html", data: page }, { name, data }]));
+}
+
+/**
+ * The files of a web-app state whose archive is a stored xz around Pixie's tar
+ * (what the contracts accept), as web/album.html reads them. For editing an album.
+ */
+function pixieReadArchive(state) {
+  const bad = (why) => { throw new Error(why); };
+  const view = new DataView(state.buffer, state.byteOffset, state.byteLength);
+  if (state.length < 16) bad("short state");
+  const metaLen = Number(view.getBigUint64(0));
+  if (metaLen > state.length - 16) bad("short state");
+  const xz = state.subarray(16 + metaLen);
+  if (xz.length < 13) bad("short archive");
+  const parts = [];
+  for (let pos = 12 + (xz[12] + 1) * 4; ;) {
+    if (pos + 3 > xz.length) bad("truncated archive");
+    const control = xz[pos];
+    if (control === 0x00) break;
+    if (control !== 0x01 && control !== 0x02) bad("compressed archive");
+    const n = ((xz[pos + 1] << 8) | xz[pos + 2]) + 1;
+    parts.push(xz.subarray(pos + 3, pos + 3 + n));
+    pos += 3 + n;
+  }
+  const tar = pixieConcat(parts);
+  const files = new Map();
+  for (let off = 0; off + 512 <= tar.length; ) {
+    const header = tar.subarray(off, off + 512);
+    if (header.every((x) => x === 0)) break;
+    const name = String.fromCharCode(...header.subarray(0, 100)).replace(/\0+$/, "");
+    const size = parseInt(String.fromCharCode(...header.subarray(124, 136)).replace(/\0+$/, "").trim(), 8);
+    if (!Number.isInteger(size) || off + 512 + size > tar.length) bad("bad tar entry");
+    files.set(name, tar.subarray(off + 512, off + 512 + size));
+    off += 512 + Math.ceil(size / 512) * 512;
+  }
+  return { meta: state.subarray(8, 8 + metaLen), files };
+}
+
 /** The image type from the file's first bytes, or null. */
 function pixieSniff(b) {
   const at = (off, s) => s.split("").every((c, i) => b[off + i] === c.charCodeAt(0));
@@ -498,6 +655,26 @@ const VIEWS_EMPTY = new TextEncoder().encode("PXVIEWS1"); // a counter with no v
 // pixie_image none other than `viewer` filled in with the image's values.
 const TEMPLATES = JSON.parse(document.getElementById("pixie-templates").textContent);
 
+// Links to Freenet web apps (other apps, or another file of this one): the node's
+// shell runs this page in a sandboxed frame without top-level navigation, and a
+// shell page refuses to be framed (X-Frame-Options: DENY), so a plain link shows
+// a blank page. The shell's "navigate" message does it instead: another app loads
+// in the whole tab, a file of this app in the frame. Ctrl/middle clicks keep
+// opening a new tab, which works. Outside a shell, links work as they are.
+function pixieGo(href) {
+  if (window.parent !== window) window.parent.postMessage({ __freenet_shell__: true, type: "navigate", href }, "*");
+  else location.href = href;
+}
+document.addEventListener("click", (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest ? e.target.closest("a[href]") : null;
+  if (!a || a.target) return;
+  const url = new URL(a.getAttribute("href"), location.href);
+  if (url.host !== location.host || !/^\/v[12]\/contract\/web\//.test(url.pathname)) return;
+  e.preventDefault();
+  pixieGo(url.pathname + url.search + url.hash);
+});
+
 const $ = (id) => document.getElementById(id);
 const setStatus = (text, error = false) => { $("status").textContent = text; $("status").classList.toggle("error", error); };
 
@@ -507,6 +684,7 @@ const viewsLabel = (n) => `${n >= MAX_VIEWS ? `${MAX_VIEWS.toLocaleString()}+` :
 
 let client = null;
 let uploads = null;     // the "uploads" delegate, if the node accepted it
+let albums = null;      // the "albums" delegate (album keys), if the node accepted it
 let singleFile = null;  // the one image chosen and not shared yet (the batch takes it over)
 let prepared = null;    // { bytes, mime, width, height, bitmap, note }
 let generation = 0;     // bumped per chosen file, so a slow prepare() can't overwrite a newer one
@@ -631,7 +809,7 @@ const isUncertain = (err) => /timed out|connection closed/i.test(err?.message ??
 
 /**
  * Uploads one prepared image ({ bytes, mime, width, height }) and saves it to
- * Pixie's list. Returns { key, file, secret, saved, confirmed }; throws if the
+ * Pixie's list. Returns { key, file, secret, saved, confirmed, width, height }; throws if the
  * node refused it. Used for one image (share) and for each one of a batch.
  */
 async function shareImage({ bytes, mime, width, height }, encrypt) {
@@ -685,7 +863,7 @@ async function shareImage({ bytes, mime, width, height }, encrypt) {
       catch (err) { console.warn("pixie: couldn't create the view counter:", err.message); }
     }
   }
-  return { key, file, secret, saved, confirmed };
+  return { key, file, secret, saved, confirmed, width, height };
 }
 
 const refreshUploadsNoting = () => uploads
@@ -756,6 +934,10 @@ const ICONS = {
   trash: ICON('<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>'),
   lock: ICON('<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>'),
   close: ICON('<path d="M6 6l12 12M18 6 6 18"/>'),
+  album: ICON('<rect x="3.5" y="7.5" width="13" height="13" rx="2.5"/><path d="M7.5 4.5h10a3 3 0 0 1 3 3v10"/><path d="m16.5 17-4-4-9 7.5"/>'),
+  edit: ICON('<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/>'),
+  up: ICON('<path d="M12 19V5M6 11l6-6 6 6"/>'),
+  down: ICON('<path d="M12 5v14M6 13l6 6 6-6"/>'),
   retry: ICON('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4.5V11h-6.5"/>'),
 };
 
@@ -764,7 +946,12 @@ function copyButton(icon, label, text, title) {
   const b = document.createElement("button");
   b.className = "act";
   b.title = title;
-  const show = (l) => { b.innerHTML = icon; b.append(l); };
+  const show = (l) => {
+    const label = document.createElement("span");
+    label.textContent = l;
+    b.innerHTML = icon;
+    b.append(label);
+  };
   show(label);
   b.onclick = async () => {
     try { await navigator.clipboard.writeText(text()); show("Copied"); b.classList.add("done"); }
@@ -774,11 +961,16 @@ function copyButton(icon, label, text, title) {
   return b;
 }
 
-/** A trash button that asks "Forget?" first (no dialog: the sandbox may not allow one). */
-function forgetButton(key) {
+/**
+ * A trash button that asks "Forget?" first (no dialog: the sandbox may not allow one).
+ * For an album it also drops the album's key, here and in earlier releases' albums
+ * delegates: the album stays on Freenet but can't be changed any more.
+ */
+function forgetButton(key, album = false) {
   const b = document.createElement("button");
   b.className = "act forget";
-  b.title = "Remove from this list. The image stays on Freenet.";
+  b.title = album ? "Remove from this list. The album stays on Freenet, but can't be changed any more."
+                  : "Remove from this list. The image stays on Freenet.";
   b.setAttribute("aria-label", "Forget");
   const reset = () => { b.classList.remove("confirm"); b.innerHTML = ICONS.trash; };
   reset();
@@ -794,6 +986,7 @@ function forgetButton(key) {
     try {
       await uploads.sendText(`remove ${key}`);
       await forgetEarlier(key);
+      if (album) await forgetAlbumKey(key);
       await refreshUploads();
     } catch (err) {
       reset();
@@ -940,7 +1133,54 @@ async function runBatch() {
                 unconfirmed + failed > 0);
     }
   }
+  await albumFromBatch();
   await refreshUploadsNoting();
+}
+
+// -- "One album": the queue's shared images as one album (PX-02) --
+
+let batchAlbum = null;      // the album made from this queue: { ed (for writeAlbum), title }
+let batchAlbumBusy = false;
+
+/**
+ * With "One album" on: puts the queue's shared images that aren't in its album
+ * yet into it, making the album the first time (public or encrypted, like the
+ * images). Images whose upload wasn't confirmed are left out: they may not exist.
+ */
+async function albumFromBatch() {
+  if (!$("batch-album").checked || !albums || batchAlbumBusy) return;
+  const ed = batchAlbum?.ed ?? { key: null, sealed: false, items: [] };
+  const rows = batch.filter((r) => r.state === "shared" && r.result.confirmed && !ed.items.some((i) => i.key === r.result.key));
+  const fresh = [...new Map(rows.map((r) => [r.result.key, r.result])).values()]; // a public image shared twice has one key
+  if (!fresh.length) return;
+  const before = $("status").textContent;
+  const sealed = batchAlbum ? ed.sealed : !!fresh[0].secret;
+  if (fresh.some((r) => !!r.secret !== sealed)) {
+    return setStatus(`${before} An album holds either public or encrypted images, not both, so ${sealed ? "the public" : "the encrypted"} ones weren't added.`, true);
+  }
+  const title = batchAlbum?.title ?? $("batch-album-title").value.trim();
+  if (!pixieAlbumTitleOk(title)) return setStatus(`The album title can be at most ${PIXIE_ALBUM_MAX_TITLE} bytes, without line breaks.`, true);
+  if (ed.items.length + fresh.length > PIXIE_ALBUM_MAX_ITEMS) return setStatus(`An album holds at most ${PIXIE_ALBUM_MAX_ITEMS} images.`, true);
+  ed.sealed = sealed;
+  const added = fresh.map((r) => (r.secret ? { key: r.key, secret: r.secret } : { key: r.key, file: r.file, width: r.width, height: r.height }));
+  ed.items.push(...added);
+  batchAlbumBusy = true;
+  renderBatch();
+  const isNew = !ed.key;
+  try {
+    setStatus(isNew ? "Making the album…" : "Adding them to the album…");
+    const confirmed = await writeAlbum(ed, title);
+    batchAlbum = { ed, title };
+    setStatus(confirmed ? `${before} ${isNew ? "Album made" : "Album updated"}: ${ed.items.length} ${ed.items.length === 1 ? "image" : "images"}, one link (above, and in your list).`
+                        : `${before} Your node hasn't confirmed the album yet; it may still be finishing.`, !confirmed);
+  } catch (err) {
+    ed.items = ed.items.filter((i) => !added.includes(i)); // not in it after all; tried again after the next run
+    if (ed.key) batchAlbum = { ed, title };
+    setStatus(`${before} Couldn't ${isNew ? "make" : "update"} the album: ${err.message}`, true);
+  } finally {
+    batchAlbumBusy = false;
+    renderBatch();
+  }
 }
 
 async function shareRow(row, encrypt) {
@@ -986,10 +1226,13 @@ function removeRow(row) {
 }
 
 function clearBatch() {
-  if (batchRun) return;
+  if (batchRun || batchAlbumBusy) return;
   for (const row of batch) row.gen++;
   batch = [];
   batchLeftOut = 0;
+  batchAlbum = null;
+  $("batch-album").checked = false;
+  $("batch-album-title").value = "";
   renderBatch();
   setStatus(client ? "Ready." : "");
 }
@@ -1078,7 +1321,11 @@ function renderBatch() {
   $("batch-share").textContent = `${encrypt ? "Encrypt and share" : "Share"} ${toShare === 1 && batch.length === 1 ? "it" : "all"}${toShare && toShare < batch.length ? ` (${toShare})` : ""}`;
   $("batch-share").disabled = !client || !toShare;
   $("batch-copy").hidden = !shared;
-  $("batch-clear").disabled = !!batchRun;
+  $("batch-clear").disabled = !!batchRun || batchAlbumBusy;
+  $("batch-album-row").hidden = !albums;
+  $("batch-album").disabled = !!batchRun || batchAlbumBusy;
+  $("batch-album-title").hidden = !$("batch-album").checked || !!batchAlbum;
+  $("batch-album-copy").hidden = !batchAlbum;
   // The switches apply to the whole batch, so they stay as they are while it's shared.
   $("encrypt").disabled = $("original").disabled = !!batchRun;
 }
@@ -1138,6 +1385,9 @@ function cleanInfo(x) {
   if (x.e === 1) info.e = 1;
   if (x.p === 1) info.p = 1;
   if (x.k === 1) info.k = 1; // kept: someone else's image this node hosts ("Keep this image")
+  if (x.a === 1) info.a = 1; // an album (PX-02): n = its title, c = how many images
+  if (x.a === 1 && pixieAlbumTitleOk(x.n)) info.n = x.n;
+  if (Number.isSafeInteger(x.c) && x.c >= 0) info.c = x.c;
   return info;
 }
 
@@ -1153,18 +1403,21 @@ function parseUploads(lines) {
     let parsed = null;
     try { parsed = JSON.parse(rest.join(" ")); } catch {}
     const info = cleanInfo(parsed);
-    const sealed = PIXIE_SECRET.test(secret ?? "");
-    return { key, secret: sealed ? secret : null, info, sealed };
-  }).filter((it) => PIXIE_KEY.test(it.key ?? "") && (it.sealed || it.info.f))
+    const hasSecret = PIXIE_SECRET.test(secret ?? "");
+    // `sealed` is an encrypted image; an encrypted album keeps its secret too
+    return { key, secret: hasSecret ? secret : null, info, sealed: hasSecret && !info.a };
+  }).filter((it) => PIXIE_KEY.test(it.key ?? "") && (it.sealed || it.info.f || it.info.a))
     .sort((a, b) => (b.info.t ?? 0) - (a.info.t ?? 0));
 }
 
 async function refreshUploads() {
   if (!uploads) return;
   const items = await listUploads();
+  listed = items;
   const counters = []; // [element, key] for public images, filled in below
 
   $("uploads").replaceChildren(...items.map(({ key, secret, info, sealed }) => {
+    if (info.a) return albumCard({ key, secret, info });
     const li = document.createElement("li");
     let thumb;
     if (sealed) {
@@ -1213,10 +1466,11 @@ async function refreshUploads() {
     }
     actions.append(forgetButton(key));
     li.append(thumb, meta, actions);
+    if (picking) pickable(li, { key, secret, info, sealed }, actions);
     return li;
   }));
   $("uploads-note").textContent = items.length
-    ? "Kept privately on your own node (other apps can't see it). It includes the keys of encrypted images. “Forget” only removes an image from this list."
+    ? "Kept privately on your own node (other apps can't see it). It includes the keys of encrypted images and albums. “Forget” only removes an image or album from this list."
     : "Nothing yet. Images you share appear here, kept privately on your own node. Have a list exported from another Pixie? Use “Import list”.";
 
   // In the background, after anything already queued: view counts of recent
@@ -1250,11 +1504,23 @@ const PIXIE_IMAGE_CODES = [FreenetClient.contracts.pixie_image?.codeHash, ...PIX
 let keepGen = 0;        // bumped per check, so a slow one can't overwrite a newer one
 let keepStarted = false; // the node and the list have been tried (checkKeep before that would only wait)
 
-/** The list entry for a kept image, if `state` is a public Pixie image whose id is `key`; else null. */
-function keptInfo(key, state) {
+/**
+ * Whether `key` is the id of a content-addressed contract (params = BLAKE3(state))
+ * with one of these code hashes, `state` being what the node returned for it.
+ */
+function madeBy(codes, key, state) {
   const params = blake3(state);
   const id = bytesToHex(base58Decode(key));
-  if (!PIXIE_IMAGE_CODES.some((code) => bytesToHex(blake3(pixieConcat([hexToBytes(code), params]))) === id)) return null;
+  return codes.some((code) => bytesToHex(blake3(pixieConcat([hexToBytes(code), params]))) === id);
+}
+
+/** The list entry for a kept image, if `state` is a public Pixie image whose id is `key`; else null. */
+function keptInfo(key, state) {
+  return madeBy(PIXIE_IMAGE_CODES, key, state) ? imageInfo(state) : null;
+}
+
+/** The list entry for a public image's state, read from its metadata (no check of who made it). */
+function imageInfo(state) {
   // state = [u64 BE meta len][meta JSON][u64 BE archive len][archive] (src/image.zig); pixie_image checked it.
   if (state.length < 8) return null;
   const view = new DataView(state.buffer, state.byteOffset, state.byteLength);
@@ -1292,29 +1558,38 @@ function forgetKeepLink() {
 /** Reads #keep=<key> (on load and on hashchange) and asks whether to keep that image. */
 async function checkKeep() {
   const gen = ++keepGen;
-  const key = new URLSearchParams(location.hash.slice(1)).get("keep");
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (params.has("open")) return checkOpen(gen, params.get("open"), params.get("k"));
+  $("keep-heading").textContent = "Keep this image";
+  const key = params.get("keep");
   if (key === null) { $("keep").hidden = true; return; }
   if (!PIXIE_KEY.test(key)) return showKeep({ text: "This link doesn't hold a valid image key.", error: true });
   if (!keepStarted) return showKeep({ text: "Connecting to your Freenet node…" });
   if (!client) return showKeep({ text: "Pixie can't reach your Freenet node, so it can't keep this image.", error: true });
   if (!uploads) return showKeep({ text: "Your list isn't available, so Pixie can't keep this image.", error: true });
   showKeep({ text: "Fetching the image…" });
+  const image = client.contractAt(key);
   let state, known;
   try {
-    state = await client.contractAt(key).get();
-    known = state && (await listUploads().catch(() => [])).find((it) => it.key === key);
+    state = await image.get();
+    known = state && (await listUploads().catch(() => [])).find((it) => it.key === key && !it.info.a && !it.sealed);
   } catch (err) {
     if (gen === keepGen) showKeep({ text: `Couldn't fetch the image: ${err.message}`, error: true });
     return;
   }
   if (gen !== keepGen) return;
   if (state === null) return showKeep({ text: "Your node couldn't find this image on Freenet.", error: true });
-  const info = keptInfo(key, state);
-  if (!info) return showKeep({ text: "This isn't a public Pixie image, so Pixie won't keep it. (Encrypted images can't be kept yet.)", error: true });
+  // Already in the list: say so before the code-hash check, which doesn't know
+  // images made by earlier test builds (release/hashes.txt has released ones only).
   if (known) {
-    return showKeep({ key, info, text: known.info.k
+    return showKeep({ key, info: imageInfo(state) ?? (known.info.f ? known.info : null), text: known.info.k
       ? "Already kept: your node hosts this image while Pixie is open."
       : "This is one of your own images: your node already hosts it while Pixie is open." });
+  }
+  const info = keptInfo(key, state);
+  if (!info) {
+    const code = image.codeHash ? ` (its contract code is ${bytesToHex(image.codeHash).slice(0, 16)}…)` : "";
+    return showKeep({ text: `This isn't a public Pixie image this version of Pixie knows${code}, so Pixie won't keep it. (Encrypted images can't be kept yet.)`, error: true });
   }
   showKeep({ key, info, ask: true,
     text: "Keep this image on your node? It will host it whenever Pixie is open, which helps it stay on Freenet. "
@@ -1332,6 +1607,426 @@ async function keepIt(key, info) {
   await refreshUploadsNoting();
 }
 
+// ---- opening an album's image (#open=) ----
+// An album page can't check that its items are Pixie images (the album contract
+// only sees keys), so it links here: #open=<key>, plus &k=<secret> for an
+// encrypted image. Pixie opens the image's page only if the key is in your own
+// list (images you shared or kept), or is a pixie_image (or, with a secret,
+// pixie_sealed) built by this release or an earlier one. Test builds aren't in
+// release/hashes.txt, so their images are known only through your list.
+
+const PIXIE_SEALED_CODES = [FreenetClient.contracts.pixie_sealed?.codeHash, ...PIXIE_PREVIOUS_SEALED].filter(Boolean);
+
+async function checkOpen(gen, key, k) {
+  $("keep-heading").textContent = "Open an image";
+  if (!PIXIE_KEY.test(key ?? "") || (k !== null && !PIXIE_SECRET.test(k))) return showKeep({ text: "This link doesn't hold a valid image key.", error: true });
+  if (!keepStarted) return showKeep({ text: "Connecting to your Freenet node…" });
+  if (!client) return showKeep({ text: "Pixie can't reach your Freenet node, so it can't open this image.", error: true });
+  showKeep({ text: "Checking the image…" });
+  const image = client.contractAt(key);
+  let state, own;
+  try {
+    state = await image.get();
+    own = uploads ? (await listUploads().catch(() => [])).find((it) => it.key === key && !it.info.a) : null;
+  } catch (err) {
+    if (gen === keepGen) showKeep({ text: `Couldn't fetch the image: ${err.message}`, error: true });
+    return;
+  }
+  if (gen !== keepGen) return;
+  if (state === null) return showKeep({ text: "Your node couldn't find this image on Freenet.", error: true });
+  const known = own ? !!own.sealed === !!k : madeBy(k ? PIXIE_SEALED_CODES : PIXIE_IMAGE_CODES, key, state);
+  if (!known) {
+    // the code the node reports for it, so an unknown Pixie build can be told apart from something else
+    const code = image.codeHash ? ` (its contract code is ${bytesToHex(image.codeHash).slice(0, 16)}…)` : "";
+    return showKeep({ text: `This isn't a Pixie image this version of Pixie knows${code}, so Pixie won't open it.`, error: true });
+  }
+  showKeep({ text: "Opening the image…" });
+  forgetKeepLink();
+  pixieGo(`/v1/contract/web/${key}/${k ? `#k=${k}` : ""}`);
+}
+
+// ---- albums (PX-02) ----
+// An album is a pixie_album contract signed by its own key, which the albums
+// delegate keeps (src/album.zig, src/albums.zig). Albums are in the uploads list
+// too: `a: 1`, `n` = title, `c` = how many images, `e: 1` and the secret for an
+// encrypted one. Creating or changing one: build album.json (or album.sealed),
+// pack it with the album page, have the delegate sign version + 1, PUT or update.
+
+const PIXIE_ALBUM_CODES = [FreenetClient.contracts.pixie_album?.codeHash, ...PIXIE_PREVIOUS_ALBUM_CODES].filter(Boolean);
+
+let listed = [];      // the entries refreshUploads showed last
+let editor = null;    // the album being made or changed (see openAlbumEditor)
+let picking = null;   // keys picked from the list for the album, while picking
+let savingAlbum = false;
+
+const albumLink = (key, secret) => (secret ? sealedUrl(key, secret) : pageUrl(key));
+
+function fromBase64url(s) {
+  return Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "="), (c) => c.charCodeAt(0));
+}
+
+/** The album key for album `key`: { pk, code } if the albums delegate has it (under any pixie_album build). */
+async function albumOwnerOf(key) {
+  if (!albums) return null;
+  for (const pk of await albums.sendText("list")) {
+    if (!/^[0-9a-f]{64}$/.test(pk)) continue;
+    for (const code of PIXIE_ALBUM_CODES) {
+      if (base58Encode(blake3(concatBytes(hexToBytes(code), hexToBytes(pk)))) === key) return { pk, code };
+    }
+  }
+  return null;
+}
+
+/** Drops album `key`'s signing key, here and in earlier releases' albums delegates. */
+async function forgetAlbumKey(key) {
+  const owner = await albumOwnerOf(key).catch(() => null);
+  if (!owner) return;
+  await albums.sendText(`remove ${owner.pk}`);
+  for (const codeHash of PIXIE_PREVIOUS_ALBUMS_DELEGATES) {
+    try { await client.delegateAt(codeHash).sendText(`remove ${owner.pk}`); } catch { /* not on this node */ }
+  }
+}
+
+/** Imports an album's key from an exported list, if it really is album `key`'s. */
+async function importAlbumKey(key, seed) {
+  const before = new Set(await albums.sendText("list"));
+  const pk = (await albums.sendText(`import ${seed}`))[0];
+  const ours = PIXIE_ALBUM_CODES.some((code) => base58Encode(blake3(concatBytes(hexToBytes(code), hexToBytes(pk)))) === key);
+  if (!ours && !before.has(pk)) await albums.sendText(`remove ${pk}`);
+}
+
+/**
+ * The album keys still in earlier releases' albums delegates, copied into this
+ * one (like carryOver for the list): a new albums delegate starts empty, and an
+ * album whose key doesn't come over can't be changed any more. Nothing is
+ * removed from the earlier delegates except by "Forget".
+ */
+async function carryOverAlbumKeys() {
+  if (!albums) return 0;
+  const here = new Set(await albums.sendText("list"));
+  let added = 0;
+  for (const codeHash of PIXIE_PREVIOUS_ALBUMS_DELEGATES) {
+    const earlier = client.delegateAt(codeHash);
+    let pks;
+    try { pks = await earlier.sendText("list"); } catch { continue; }
+    for (const pk of pks) {
+      if (here.has(pk) || !/^[0-9a-f]{64}$/.test(pk)) continue;
+      try {
+        await albums.sendText(`import ${(await earlier.sendText(`export ${pk}`))[0]}`);
+        here.add(pk);
+        added++;
+      } catch { /* asked again next time */ }
+    }
+  }
+  return added;
+}
+
+/** An album's card in the list. */
+function albumCard({ key, secret, info }) {
+  const li = document.createElement("li");
+  const thumb = document.createElement("a");
+  thumb.className = "thumb tile";
+  thumb.href = `/v1/contract/web/${key}/${secret ? `#k=${secret}` : ""}`;
+  thumb.innerHTML = ICONS.album;
+  const label = document.createElement("span");
+  label.textContent = secret ? "Encrypted album" : "Album";
+  thumb.append(label);
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  const main = document.createElement("div");
+  main.className = "main";
+  main.textContent = info.n || "Album";
+  main.title = main.textContent;
+  const sub = document.createElement("div");
+  sub.className = "sub";
+  sub.textContent = [`${info.c ?? 0} ${info.c === 1 ? "image" : "images"}`,
+                     info.t ? new Date(info.t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "",
+                     info.p ? "not confirmed" : ""].filter(Boolean).join(" · ");
+  meta.append(main, sub);
+
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  actions.append(copyButton(secret ? ICONS.key : ICONS.link, secret ? "Secret link" : "Album link", () => albumLink(key, secret),
+                            secret ? "Copy the album's link, key included" : "Copy the album's link"));
+  if (albums && !picking) {
+    const edit = document.createElement("button");
+    edit.className = "act icon";
+    edit.title = "Edit: add, remove or reorder images, or rename it";
+    edit.setAttribute("aria-label", "Edit album");
+    edit.innerHTML = ICONS.edit;
+    edit.onclick = () => editAlbum({ key, secret, info });
+    actions.append(edit);
+  }
+  actions.append(forgetButton(key, true));
+  li.append(thumb, meta, actions);
+  if (picking) li.classList.add("unpickable");
+  return li;
+}
+
+// -- the editor --
+
+/** Opens the editor for a new album. */
+function newAlbum() {
+  if (!albums) return setStatus("Albums aren't available: your node didn't accept Pixie's albums delegate.", true);
+  editor = { key: null, sealed: false, secret: null, items: [] };
+  $("album-title").value = "";
+  showEditor();
+}
+
+/** Opens the editor for album `entry`, from its current state on the network. */
+async function editAlbum(entry) {
+  if (editor || savingAlbum) return;
+  setStatus("Loading the album…");
+  try {
+    const owner = await albumOwnerOf(entry.key);
+    if (!owner) throw new Error("its key isn't on this node, so it can't be changed here");
+    const handle = client.contractAt(entry.key, owner.code);
+    const state = await handle.get();
+    if (!state) throw new Error("your node couldn't find it on Freenet");
+    const { meta, files } = pixieReadArchive(state);
+    let doc, sealed = false;
+    if (files.has("album.json")) {
+      doc = JSON.parse(new TextDecoder().decode(files.get("album.json")));
+    } else {
+      sealed = true;
+      if (!entry.secret) throw new Error("its secret isn't in your list");
+      doc = await pixieAlbumOpen(files.get("album.sealed"), fromBase64url(entry.secret));
+    }
+    editor = {
+      key: entry.key, sealed, secret: entry.secret, owner, handle, t: entry.info.t,
+      version: new DataView(meta.buffer, meta.byteOffset).getUint32(8),
+      page: files.get("index.html"), // the album's own page: its contract accepts only that one
+      items: doc.items,
+    };
+    $("album-title").value = doc.title;
+    showEditor();
+    setStatus("Ready.");
+  } catch (err) {
+    setStatus(`Couldn't open the album: ${err.message}`, true);
+  }
+}
+
+function showEditor() {
+  $("album").hidden = false;
+  $("album-error").hidden = true;
+  $("album-heading").textContent = editor.key ? "Edit album" : "New album";
+  $("album-save").textContent = editor.key ? "Save changes" : "Create album";
+  for (const r of document.querySelectorAll('input[name="album-kind"]')) {
+    r.checked = (r.value === "sealed") === editor.sealed;
+    r.disabled = !!editor.key || editor.items.length > 0;
+  }
+  renderEditor();
+  $("album").scrollIntoView?.({ block: "nearest" });
+}
+
+function closeEditor() {
+  editor = null;
+  picking = null;
+  $("album").hidden = true;
+  $("pick-bar").hidden = true;
+  refreshUploads().catch(() => {});
+}
+
+function renderEditor() {
+  if (!editor) return;
+  const n = editor.items.length;
+  $("album-kind-note").textContent = (editor.sealed
+    ? "Holds encrypted images only. Its link carries the key to the album and to every image in it, and can't be revoked."
+    : "Holds public images only. Anyone on Freenet can open it.") + (editor.key ? " You can change it later." : " You can add to it later; its link stays the same.");
+  for (const r of document.querySelectorAll('input[name="album-kind"]')) r.disabled = !!editor.key || n > 0;
+  $("album-items").replaceChildren(...editor.items.map((item, i) => {
+    const li = document.createElement("li");
+    const thumb = document.createElement("span");
+    thumb.className = "thumb";
+    if (item.secret) thumb.innerHTML = ICONS.lock;
+    else {
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.alt = "";
+      img.src = `/v1/contract/web/${item.key}/${item.file}`;
+      thumb.append(img);
+    }
+    const text = document.createElement("span");
+    text.textContent = item.secret ? `Encrypted image ${item.key.slice(0, 8)}…` : `${item.width}×${item.height} · ${item.key.slice(0, 8)}…`;
+    const side = document.createElement("span");
+    side.className = "side";
+    const button = (icon, label, disabled, f) => {
+      const b = document.createElement("button");
+      b.className = "act";
+      b.innerHTML = icon;
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      b.disabled = disabled;
+      b.onclick = () => { f(); renderEditor(); };
+      return b;
+    };
+    side.append(
+      button(ICONS.up, "Move up", i === 0, () => editor.items.splice(i - 1, 0, ...editor.items.splice(i, 1))),
+      button(ICONS.down, "Move down", i === n - 1, () => editor.items.splice(i + 1, 0, ...editor.items.splice(i, 1))),
+      button(ICONS.close, "Remove from the album", false, () => editor.items.splice(i, 1)));
+    li.append(thumb, text, side);
+    return li;
+  }));
+  $("album-pick").disabled = n >= PIXIE_ALBUM_MAX_ITEMS || savingAlbum;
+  $("album-save").disabled = savingAlbum || (!editor.key && n === 0);
+}
+
+// -- picking images from the list --
+
+function startPicking() {
+  if (!editor) return;
+  picking = new Set();
+  $("pick-bar").hidden = false;
+  updatePickBar();
+  refreshUploads().catch(() => {});
+  $("pick-bar").scrollIntoView?.({ block: "nearest" });
+}
+
+function updatePickBar() {
+  const n = picking.size;
+  $("pick-count").textContent = `Pick ${editor.sealed ? "encrypted" : "public"} images for the album: ${n} picked.`;
+  $("pick-done").disabled = n === 0;
+}
+
+/** Whether a list entry can go into the album being edited. */
+function canPick({ key, secret, info, sealed }) {
+  if (info.a || editor.items.some((it) => it.key === key)) return false;
+  return editor.sealed ? sealed && !!secret : !sealed && !!info.f && info.w > 0 && info.h > 0;
+}
+
+/** In picking mode: the card's actions become one "Pick" toggle (or the card is greyed out). */
+function pickable(li, entry, actions) {
+  if (!canPick(entry)) { li.classList.add("unpickable"); actions.replaceChildren(); return; }
+  const b = document.createElement("button");
+  b.className = "act";
+  const show = () => {
+    const on = picking.has(entry.key);
+    li.classList.toggle("picked", on);
+    b.textContent = on ? "Picked" : "Pick";
+    b.classList.toggle("done", on);
+  };
+  b.onclick = () => { picking.has(entry.key) ? picking.delete(entry.key) : picking.add(entry.key); show(); updatePickBar(); };
+  show();
+  actions.replaceChildren(b);
+}
+
+function finishPicking(add) {
+  if (add && editor) {
+    for (const entry of listed) {
+      if (!picking.has(entry.key) || !canPick(entry) || editor.items.length >= PIXIE_ALBUM_MAX_ITEMS) continue;
+      editor.items.push(entry.sealed ? { key: entry.key, secret: entry.secret }
+                                     : { key: entry.key, file: entry.info.f, width: entry.info.w, height: entry.info.h });
+    }
+  }
+  picking = null;
+  $("pick-bar").hidden = true;
+  refreshUploads().catch(() => {});
+  renderEditor();
+}
+
+// -- saving --
+
+function albumError(text) {
+  $("album-error").textContent = text;
+  $("album-error").hidden = false;
+}
+
+/**
+ * Creates album `ed` (no `ed.key` yet) or signs and sends its next version, with
+ * `title` and `ed.items`. Fills in what a later version needs (key, owner, handle,
+ * page, secret, version, t). Returns whether the node confirmed it. Used by the
+ * editor and by "Share as an album" in the queue.
+ */
+async function writeAlbum(ed, title) {
+  const enc = new TextEncoder();
+  const isNew = !ed.key;
+  let created = null; // a new album's key, removed again if the album never got out
+  try {
+    if (isNew) {
+      // pixie_album accepts only the pinned album page; catch a build mismatch here
+      if (bytesToHex(blake3(enc.encode(TEMPLATES.album))) !== TEMPLATES.album_blake3) {
+        throw new Error("this page's album page doesn't match the pinned one (rebuild Pixie)");
+      }
+      created = (await albums.sendText("create"))[0];
+      ed.owner = { pk: created, code: FreenetClient.contracts.pixie_album.codeHash };
+      ed.handle = client.contract("pixie_album", hexToBytes(created));
+      ed.page = enc.encode(TEMPLATES.album);
+      ed.secret = ed.sealed ? pixieBase64url(crypto.getRandomValues(new Uint8Array(32))) : null;
+      ed.version = 0;
+      ed.t = Date.now();
+    }
+    const key = isNew ? ed.handle.idString : ed.key;
+    const version = (ed.version ?? 0) + 1;
+    const data = ed.sealed ? await pixieAlbumSeal(title, ed.items, fromBase64url(ed.secret)) : enc.encode(pixieAlbumJson(title, ed.items));
+    const archive = pixieAlbumArchive(ed.page, ed.sealed ? "album.sealed" : "album.json", data);
+    const signature = (await albums.sendText(`sign ${ed.owner.pk} ${version} ${bytesToHex(blake3(archive))}`))[0];
+    const state = pixieState(pixieAlbumMeta(version, hexToBytes(signature)), archive);
+    const info = { t: ed.t ?? Date.now(), a: 1, n: title, c: ed.items.length, ...(ed.sealed ? { e: 1 } : {}) };
+
+    let confirmed = true;
+    if (isNew) {
+      // Saved first, as pending: an encrypted album's secret must not be lost if
+      // the PUT times out but still completes.
+      if (!(await saveUpload(key, ed.secret, { ...info, p: 1 }))) throw new Error("your list isn't available, so the album couldn't be kept in it");
+      try {
+        await ed.handle.put(state, { subscribe: true });
+      } catch (err) {
+        if (!isUncertain(err)) {
+          await uploads.sendText(`remove ${key}`).catch(() => {});
+          throw err;
+        }
+        confirmed = false; // it may still get out: keep its key
+      }
+      created = null;
+      ed.key = key;
+      if (confirmed) await saveUpload(key, ed.secret, info);
+    } else {
+      await ed.handle.updateState(state);
+      await saveUpload(key, null, info);
+    }
+    ed.version = version;
+    return confirmed;
+  } catch (err) {
+    if (created) {
+      await albums.sendText(`remove ${created}`).catch(() => {});
+      ed.key = null; // a retry makes a new album
+    }
+    throw err;
+  }
+}
+
+/** The editor's "Create album" / "Save changes". */
+async function saveAlbum() {
+  if (!editor || savingAlbum) return;
+  const title = $("album-title").value.trim();
+  if (!pixieAlbumTitleOk(title)) return albumError(`The title can be at most ${PIXIE_ALBUM_MAX_TITLE} bytes, without line breaks.`);
+  if (editor.items.length > PIXIE_ALBUM_MAX_ITEMS) return albumError(`An album holds at most ${PIXIE_ALBUM_MAX_ITEMS} images.`);
+  if (!editor.key && editor.items.length === 0) return albumError("Add at least one image first.");
+  if (!client || !albums || !uploads) return albumError("Your node, your list or the albums delegate isn't available.");
+  savingAlbum = true;
+  $("album-error").hidden = true;
+  renderEditor();
+  const isNew = !editor.key;
+  try {
+    setStatus(isNew ? "Creating the album…" : "Saving the album…");
+    const confirmed = await writeAlbum(editor, title);
+    editor = null;
+    picking = null;
+    $("album").hidden = true;
+    $("pick-bar").hidden = true;
+    setStatus(!confirmed ? "Your node hasn't confirmed the new album yet; it may still be finishing."
+                         : isNew ? "Album created. Its link is in your list." : "Album saved. People who open it see the new version.", !confirmed);
+    await refreshUploadsNoting();
+  } catch (err) {
+    albumError(`Couldn't save the album: ${err.message}`);
+    setStatus("");
+  } finally {
+    savingAlbum = false;
+    renderEditor();
+  }
+}
+
 // ---- export / import ----
 // The list belongs to Pixie's id, which comes from its signing key, so builds
 // signed with the same key share it. These move a list to another key (or an
@@ -1344,14 +2039,22 @@ function openTransfer(mode, text = "") {
   $("transfer-copy").hidden = mode !== "export";
   $("transfer-go").hidden = mode !== "import";
   $("transfer-hint").textContent = mode === "export"
-    ? "Your list, including the keys of your encrypted images: anyone with this text can open them. Keep it private. Paste it into “Import list” in another Pixie version."
+    ? "Your list, including the keys of your encrypted images and albums: anyone with this text can open them, and change your albums. Keep it private. Paste it into “Import list” in another Pixie version."
     : "Paste a list exported from another Pixie version, then press Import. Images already in your list are left as they are.";
   (mode === "export" ? $("transfer-copy") : $("transfer-text")).focus();
 }
 
 async function exportList() {
   try {
-    const items = (await listUploads()).map(({ key, secret, info }) => (secret ? { key, secret, info } : { key, info }));
+    const items = [];
+    for (const { key, secret, info } of await listUploads()) {
+      const item = secret ? { key, secret, info } : { key, info };
+      if (info.a) { // an album's key, so it can still be changed from the other Pixie
+        const owner = await albumOwnerOf(key).catch(() => null);
+        if (owner) item.seed = (await albums.sendText(`export ${owner.pk}`))[0];
+      }
+      items.push(item);
+    }
     openTransfer("export", JSON.stringify({ pixie_uploads: 1, items }));
   } catch (err) {
     setStatus(`Couldn't export the list: ${err.message}`, true);
@@ -1375,8 +2078,9 @@ async function importList() {
     const info = cleanInfo(item?.info);
     const secret = PIXIE_SECRET.test(item?.secret ?? "") ? item.secret : null;
     const text = JSON.stringify(info);
-    if (!PIXIE_KEY.test(item?.key ?? "") || (!secret && !info.f) || text.length > MAX_INFO) { skipped++; continue; }
+    if (!PIXIE_KEY.test(item?.key ?? "") || (!secret && !info.f && !info.a) || text.length > MAX_INFO) { skipped++; continue; }
     if (existing.has(item.key)) { kept++; continue; }
+    if (info.a && /^[0-9a-f]{64}$/.test(item?.seed ?? "") && albums) await importAlbumKey(item.key, item.seed).catch(() => {});
     try { await uploads.sendText(`add ${item.key} ${secret ?? "-"} ${text}`); added++; existing.add(item.key); } catch { skipped++; }
   }
   $("transfer").hidden = true;
@@ -1431,9 +2135,22 @@ $("cancel").onclick = () => { generation++; $("preview").hidden = true; prepared
 $("batch-share").onclick = shareBatch;
 $("batch-clear").onclick = clearBatch;
 $("batch-copy").onclick = copyAllLinks;
+$("batch-album").onchange = () => {
+  renderBatch();
+  // turned on after sharing: make the album from what's already shared
+  if ($("batch-album").checked && !batchRun) albumFromBatch().then(() => refreshUploadsNoting());
+};
+$("batch-album-copy").onclick = () => batchAlbum && copy(albumLink(batchAlbum.ed.key, batchAlbum.ed.secret), $("batch-album-copy"));
 for (const b of document.querySelectorAll("button[data-copy]")) b.onclick = () => copy($(b.dataset.copy).value, b, $(b.dataset.copy));
 $("export").onclick = exportList;
 $("keep-no").onclick = () => { keepGen++; $("keep").hidden = true; forgetKeepLink(); };
+$("new-album").onclick = () => { if (!editor) newAlbum(); };
+$("album-cancel").onclick = closeEditor;
+$("album-save").onclick = saveAlbum;
+$("album-pick").onclick = startPicking;
+$("pick-done").onclick = () => finishPicking(true);
+$("pick-cancel").onclick = () => finishPicking(false);
+for (const r of document.querySelectorAll('input[name="album-kind"]')) r.onchange = () => { if (editor && !editor.key) { editor.sealed = r.value === "sealed" && r.checked; renderEditor(); } };
 window.addEventListener("hashchange", () => { checkKeep(); });
 checkKeep(); // says it's connecting; asked again once the node and the list are there
 $("import").onclick = () => openTransfer("import");
@@ -1468,6 +2185,12 @@ $("transfer-close").onclick = () => { $("transfer").hidden = true; $("transfer-t
     checkKeep();
     return;
   }
+  try {
+    albums = await client.delegate("albums");
+  } catch (err) {
+    console.warn("pixie: the albums delegate isn't available:", err.message);
+  }
+  $("new-album").hidden = !albums;
   $("list-tools").hidden = false;
   try {
     await refreshUploads();
@@ -1484,6 +2207,8 @@ $("transfer-close").onclick = () => { $("transfer").hidden = true; $("transfer-t
     await refreshUploads().catch(() => {});
     $("uploads-note").textContent = err.message;
   }
+  // and the album keys still in an earlier release's albums delegate
+  try { if (await carryOverAlbumKeys()) await refreshUploads(); } catch {}
 })();
 </script>
 </body>

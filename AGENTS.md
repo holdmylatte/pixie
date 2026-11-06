@@ -14,17 +14,23 @@ merges, byte-exact wire formats.
 src/image.zig       pixie_image: public image (one instance per image)
 src/sealed.zig      pixie_sealed: encrypted image + the format, Padmé, reference seal/open, test vector
 src/views.zig       pixie_views: view counter of a public image (params = the image's id)
+src/album.zig       pixie_album: an album, signed and updatable (PX-02)
 src/uploads.zig     uploads delegate: the user's list; answers only Pixie itself (`d.requireApp()`)
+src/albums.zig      albums delegate (PX-02): one Ed25519 key per album; signs album versions for Pixie only
 src/addressed.zig   content-addressed contract logic (params = BLAKE3(state)) shared by image.zig and sealed.zig
 src/archive.zig     tar.xz -> files, strict (only the layout Pixie writes), + the canonical writer for tests
 src/common.zig      max_image, max_page, formats, hasMagic (shared; see "Gotchas")
-web/index.html      uploader: compression, packing (tar, stored xz, state), encryption, batch queue, list
+web/index.html      uploader: compression, packing (tar, stored xz, state), encryption, batch queue, list,
+                    albums (editor, signing through the albums delegate, #open=)
 web/viewer.html     public viewer template: {{file}} {{width}} {{height}} {{size}} {{kind}}, plus
                     {{views_code}} and {{pixie_app}} (filled in at build time). PINNED by pixie_image
 web/sealed.html     encrypted viewer (no placeholders: identical for every encrypted image; PINNED)
+web/album.html      album page (PX-02): public and encrypted albums, items open through Pixie;
+                    {{pixie_app}} filled in at build time, otherwise identical for every album. PINNED
 tools/gen_page.zig  build step: viewers + freenet.js -> JSON block in the uploader page, and the
-                    generated modules `sealed_viewer` (`blake3`, `page`) that pixie_sealed imports
-                    and `public_viewer` (`template`) that pixie_image imports
+                    generated modules `sealed_viewer` (`blake3`, `page`) that pixie_sealed imports,
+                    `public_viewer` (`template`) that pixie_image imports and `album_viewer`
+                    (`blake3`, `page`) that pixie_album imports
 tools/release.zig   build step: the built modules against release/hashes.txt, and previous.js for the page
                     (earlier uploads delegates and pixie_image builds)
 release/hashes.txt  the code hash of each module as released, and the earlier uploads delegates (newest first)
@@ -76,6 +82,18 @@ release will. On a release:
 - **pixie_views:** new public images count under the new code; the list then
   shows no count for older ones (their pages still count). Update the line if
   that's acceptable.
+- **albums:** like uploads, but losing the keys freezes the albums. Move the old
+  hash to `previous albums <hash> <note>`; the page copies the keys over
+  (`carryOverAlbumKeys`: `list`, `export`, `import`). "Forget" on an album also
+  drops its key there (`forgetAlbumKey`).
+- **pixie_album:** new albums get new ids. Move the old hash to `previous
+  pixie_album`: the page finds an album's key by recomputing its id under every
+  known pixie_album code (`albumOwnerOf`), so a missing line means albums of that
+  release can't be edited. They stay editable because an edit keeps the album's
+  own page from its state (the old contract accepts only its own pin).
+- **pixie_sealed** also gets `previous pixie_sealed` lines (an album opens its
+  encrypted images through Pixie's `#open=`, which checks the code hash).
+- The first release with albums adds `current albums` and `current pixie_album`.
 - **site:** must not change. It changes Pixie's id: a new URL, a new key for
   every delegate, and the previous delegates refuse the new page (`requireApp`),
   so lists don't carry over. Keep the `pixie` signing key, freenet-zig's web
@@ -115,6 +133,44 @@ lowest; delta = tokens. The uploader creates it (state `"PXVIEWS1"`) right
 after the image; the public viewer adds one random token per page view.
 Counter id = BLAKE3(views code hash || image id); the gen tool puts the code
 hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
+
+Album (`src/album.zig`, PX-02, not released yet; the reasons are in
+tasks/PX-02-albums.md). Unlike images, an album changes: its owner signs new
+versions. One Ed25519 key per album, kept by the `albums` delegate.
+
+```
+params     = the album's Ed25519 public key (32 bytes)
+state      = [u64 BE meta len][meta][u64 BE archive len][archive]   (a web app: the node serves it)
+meta       = "PXALBUM1" | version u32 BE | signature 64             (76 bytes)
+signature  = Ed25519 by params over "pixie-album v1" | version u32 BE | BLAKE3(archive)
+archive    = tar in a STORED xz, exactly: index.html (the pinned album viewer, built
+             from web/album.html with {{pixie_app}} filled in at build time:
+             BLAKE3(index.html) == album_viewer.blake3) + album.json OR album.sealed
+album.json = {"pixie_album":1,"title":T,"items":[{"key":K,"file":F,"width":W,"height":H},…]}
+             exactly this form (key order, no spaces); T at most 200 bytes of UTF-8
+             without control characters; 0 to 1000 items; K a base58 contract id
+             (32 bytes), unique; F image.<ext> of common.formats; 1 <= W, H <= 16384
+album.sealed = "PXALBMv1" | nonce 12 | commit 32 | AES-256-GCM(plaintext) | tag 16  (AAD = first 52 bytes)
+plaintext  = [u32 BE inner len][{"title":T,"items":[{"key":K,"secret":S},…]}][zeros],
+             length = a Padmé bucket; S = the encrypted image's 43-char secret
+keys       = HKDF-SHA256(salt "", album secret): "pixie-album v1 key", "pixie-album v1 commit"
+update     = a valid state with a higher version wins (as in freenet-zig's web container);
+             summary = version (u32 BE); delta = empty or the whole state
+link       = .../v1/contract/web/<album id>/   (encrypted: #k=<album secret, base64url 43>)
+```
+
+A public album holds public images only, an encrypted album encrypted images only.
+The albums delegate (`src/albums.zig`, Pixie only, `requireApp`) keeps
+`album:<public key hex>` -> seed and answers `create` (-> public key),
+`sign <public key> <version> <BLAKE3(archive) hex>` (-> signature; it builds the
+signed message itself, so it signs nothing but album versions), `list`,
+`export <public key>` (-> seed) and `import <seed>`. Albums also get an entry in
+the uploads list: `add <album id> <album secret|-> {"t":…,"a":1,"n":"<title>","c":<images>}`
+(plus `"e":1` for an encrypted album; the secret is the album's link key).
+An album item opens through Pixie: `/v1/contract/web/{{pixie_app}}/#open=<key>`
+(`&k=<secret>` for an encrypted item). Pixie checks the key against the known
+pixie_image / pixie_sealed code hashes, as for "Keep this image", before it opens
+the image's page. "Export list" includes album seeds (marked private).
 
 ## Decisions and why
 
@@ -213,6 +269,30 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
   info as opaque, so `k` needed no delegate change; older pages drop it in
   `cleanInfo` and show a kept image as an upload. Public images only: an encrypted
   one would need its secret in the link and a change to the pinned encrypted viewer.
+- **Albums (PX-02).** "New album" in the list opens an editor: a title, public
+  or encrypted (fixed once it holds images; public albums take public images,
+  encrypted ones encrypted images), and images picked from the list (cards get a
+  "Pick" toggle; others are greyed out). Saving builds album.json or album.sealed,
+  packs it with the album page, asks the albums delegate to sign version + 1 over
+  BLAKE3(archive), and PUTs (new) or updates (edit). A new album's entry is saved
+  first, pending, like an image's; on a definite refusal the entry and the new key
+  are removed. "Edit" reads the album back from the network (decrypting an
+  encrypted one with the list's secret) and keeps its `index.html`. An album item
+  opens through Pixie's `#open=<key>` (`&k=` for encrypted images): Pixie opens
+  it if it is in the user's own list (an image they shared or kept, of the right
+  kind), or else if its code hash is a known pixie_image / pixie_sealed (`madeBy`,
+  as for "Keep this image"); a refusal names the code the node reports. "Export list" includes each album's seed; "Import list" imports it only if
+  it really is that album's key (`importAlbumKey`). Both the editor and the queue
+  write albums through `writeAlbum`.
+- **"One album" in the queue (PX-02).** With the switch on, after each "Share
+  all" run (`albumFromBatch`) the queue's shared images that aren't in its album
+  yet go in, in queue order: the first time it makes the album (public or
+  encrypted, like the images, titled from the field next to the switch), later
+  runs ("Try again", images added) sign a new version. Uploads not confirmed are
+  left out (they may not exist), a public image shared twice is in it once, and
+  images of the other kind are refused with a message. Turning the switch on
+  after sharing makes the album from what's already shared. The album's title is
+  the one given when it was made; rename it from the list.
 - **Viewers are real HTML files, assembled at build time** by
   `tools/gen_page.zig`, because both need freenet.js (WebSocket GET for the
   encrypted one, the counter for the public one). The uploader reads them from a
@@ -239,8 +319,14 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
   place of `<!-- pixie:version -->` by the gen tool, as it is (e.g. "1.1.0").
   Bump it there; it changes only the uploader page, not images.
 - `web/index.html` must contain `<!-- pixie:templates -->`, `<!-- pixie:version -->` and the exact tag
-  `<script src="freenet.js"></script>` once each; each viewer must contain
-  `<script src="pixie:freenet.js"></script>` once. The gen tool checks.
+  `<script src="freenet.js"></script>` once each; each viewer (and web/album.html) must contain
+  `<script src="pixie:freenet.js"></script>` once, and web/album.html `{{pixie_app}}` once
+  and no other placeholder. The gen tool checks.
+- **Editing web/album.html (or freenet.js) changes the pinned album page, so
+  pixie_album's code, so the id of every new album.** Albums already made keep
+  their page and stay editable. The album page has its own copy of the encrypted
+  viewer's archive reader and decryption: sharing a file with web/sealed.html
+  would change pixie_sealed's pin.
 - Viewer templates must not contain `{{` except real placeholders. The gen tool
   needs `{{views_code}}` and `{{pixie_app}}` exactly once each in viewer.html (it
   fills them in), then allows
@@ -251,7 +337,8 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
   src/image.zig must produce identical bytes, or every public upload is refused.
 - Page constants that mirror Zig ones: `PIXIE_MAX_IMAGE` = `max_image`,
   `PIXIE_MAX_PAGE` = `max_page`, `MAX_SIDE` = `max_side`, `MAX_INFO` = `max_info`,
-  `MAX_VIEWS` = `max_tokens`.
+  `MAX_VIEWS` = `max_tokens`, `PIXIE_ALBUM_MAX_ITEMS` / `PIXIE_ALBUM_MAX_TITLE` =
+  album.zig's `max_items` / `max_title` (and web/album.html's `MAX_ITEMS` / `MAX_TITLE`).
 - **Changing a contract file changes every future key of that kind** (also
   library changes it uses and Zig upgrades). Changing `web/viewer.html`, freenet.js
   or src/views.zig changes the pinned public viewer, so pixie_image's code and every
@@ -301,6 +388,26 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
   own tests for them.
 - The shell forwards the top-level fragment to the iframe (shell_bridge.js,
   capped at 8192 chars) and keeps it in the address bar.
+- **Test builds and code-hash checks.** "Keep this image" and `#open=` recognise
+  images by code hash: this build's and the released ones (release/hashes.txt).
+  Every change to the public viewer changes pixie_image's hash, so an image shared
+  with an earlier *test* build is unknown to the next one (seen on a live node:
+  "This isn't a Pixie image"). Both look in the user's own list first, so their
+  own images always open, and "Keep" says "one of your own" instead of refusing;
+  someone else's test-build image is refused, by design, and the message names the
+  contract code the node reports. To try "Keep" across two nodes before a release,
+  run the same build on both.
+- **Links between Freenet apps go through the shell** (`pixieGo` and a click
+  handler in web/index.html, web/viewer.html and web/album.html). The shell runs
+  an app in a sandboxed iframe without top-level navigation, and a shell page
+  sends `X-Frame-Options: DENY`, so a plain `<a href="/v1/contract/web/<other>/">`
+  loads a blank frame ("Refused to display … in a frame", seen on a live node with
+  "Open its page"). Posting `{ __freenet_shell__: true, type: "navigate", href }`
+  to the parent makes the shell load another app in the whole tab (a file of the
+  same app in the frame). The handler takes plain left clicks on
+  `/v1/contract/web/…` links; ctrl/middle clicks and links with a `target` keep
+  opening new tabs (`allow-popups-to-escape-sandbox`). Code that navigates (Pixie's
+  `#open=`) calls `pixieGo`. web/sealed.html has no links, so it needed no change.
 
 ## Verification status (keep honest)
 
@@ -343,6 +450,15 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
   refusing a missing key and a wrong key, and recovering when the key changes in
   the same tab; zero counter requests from the encrypted viewer; uploads list with
   public and encrypted entries, export and import, the pending/timeout path.
+- **Live node, albums (2026-11-06):** an album created in the uploader on a node
+  shows confirmed in the list (so the node accepted the page's state with the
+  delegate's real signature). Found there and fixed: "Open its page" gave a blank
+  frame (X-Frame-Options: DENY; links now go through the shell, see Gotchas), and
+  images shared with an earlier test build were refused by `#open=` and "Keep"
+  (both now check the user's list first). After the fixes the user reported that
+  "Open its page" from an album and "Keep this image" on a public image work on the
+  node. Not reported on specifically: encrypted albums, editing an album, "One
+  album" in the queue, two nodes.
 - **Live node (not re-run since the review fixes):** the user opened an encrypted image on a real node. It failed
   because of the gateway's 1 kB metadata cap, which led to the `image.sealed`
   layout (re-verified with the fake node: empty metadata, stored archive, pinned
@@ -351,6 +467,41 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
   the node's origin and `blob:`), `crypto.subtle` in the sandboxed iframe,
   fragment forwarding (the shell source says yes), the viewers' WebSocket
   requests.
+
+- **Albums, step 1 (PX-02, 2026-11-06):** `src/album.zig` and its 21 tests pass
+  (`zig build test`, with a stand-in pinned page); its Wasm passes the ABI check.
+  The test vectors (the signed message with Ed25519 seed 7×32, and album.sealed)
+  were computed with Python `cryptography` by a script that also reproduces
+  sealed.zig's vector byte for byte. Not in the real build yet.
+  Step 2: `src/albums.zig` and its 6 tests pass, including signing with the
+  vector's seed and getting the vector's signature (the delegate and the contract
+  agree on the signed bytes); its Wasm passes the ABI check. tools/release.zig
+  reads `previous albums` lines and writes `PIXIE_PREVIOUS_ALBUMS`.
+  Step 3: web/album.html, built by the gen tool into `album_viewer` (52 KB with
+  freenet.js; the sealed and public pins and every Wasm module stayed byte for
+  byte the same). The built page's script ran in jsc against a fake node in 15
+  scenarios (36 checks): public album grid, lightbox, links through Pixie, raw
+  links, encrypted album and lazily decrypted images (missing, mismatched type),
+  socket handling, and refusals of non-canonical encrypted albums. WebCrypto
+  isn't in jsc, so the two decryption calls were stubbed (checked for the right
+  magic and HKDF label); they're written as in web/sealed.html, checked in
+  Chromium before, but not run here. Not run in a browser.
+  Step 4 (the uploader): with a pure-JS WebCrypto stand-in for jsc (checked against
+  SHA-256, RFC 4231, RFC 5869 and NIST AES-256-GCM vectors, and reproducing
+  sealed.zig's vector through the page's own `pixieSeal`), the page's
+  `pixieAlbumSeal` gives album.zig's Python vector byte for byte. The built page ran
+  in jsc against a fake node and fake delegates (44 checks): public and encrypted
+  albums created, picked, edited, renamed, reordered; refusals; PUT refused and
+  timed out; `#open=`; export/import with album keys; forget; key carry-over;
+  editing an album of an earlier pixie_album build. The four album states it made
+  (re-signed, since the fake delegate can't sign) pass the real `album.parse` with
+  the real pinned page, and the encrypted ones the reference `open`. Not run in a
+  browser or on a node; nothing about albums has run against real Ed25519 signing
+  from the page (the delegate's own tests cover signing).
+  "One album" in the queue: 23 checks in jsc (album made after a run, failed and
+  unconfirmed uploads left out, a duplicate image once, Try again and later runs
+  add versions, the other kind refused, turned on after sharing, an encrypted
+  album that opens with the list's secret, a refused album write tried again).
 
 - **"Keep this image" (PX-01, 2026-11-06):** not released (pixie_image changes;
   `zig build -Drelease` stops on it until `current pixie_image` is updated). Checked
