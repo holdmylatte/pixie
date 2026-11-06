@@ -340,7 +340,7 @@ test "the page must be the pinned viewer with this image's values" {
     const page = try viewerFor(a, "image.webp", "image/webp", fake_webp.len);
     try testing.expect(std.mem.indexOf(u8, page, "{{") == null);
     try testing.expect(std.mem.indexOf(u8, page, "src=\"image.webp\" width=\"2\" height=\"3\"") != null);
-    try testing.expect(std.mem.indexOf(u8, page, "24 bytes · WEBP") != null);
+    try testing.expect(std.mem.indexOf(u8, page, "<li>2 × 3</li><li>24 bytes</li><li class=\"kind\">WEBP</li>") != null);
     const image_file: archive.File = .{ .name = "image.webp", .data = fake_webp };
     const wrong = [_][]const u8{
         "<!doctype html><script>alert(1)</script>", // someone else's page

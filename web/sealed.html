@@ -5,31 +5,70 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Encrypted image · Pixie</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root { color-scheme: light dark; --logo: #9b3fe0; --logo-soft: #d6aefb; --accent: #b65cf0; --amber: #f2b632;
+          --line: color-mix(in srgb, CanvasText 14%, transparent); --soft: color-mix(in srgb, CanvasText 6%, transparent);
+          --muted: color-mix(in srgb, CanvasText 62%, transparent); }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif;
-         background: Canvas; color: CanvasText; }
-  main { width: min(96vw, 1400px); padding: 1.5rem 0; display: grid; gap: .75rem; justify-items: center; text-align: center; }
-  img { max-width: 100%; max-height: 82vh; width: auto; height: auto; border-radius: 6px; }
-  .meta { margin: 0; font-size: .85rem; opacity: .7; }
-  #msg { max-width: 34rem; }
-  #msg.error { color: #e0454f; }
-  .links { width: min(92vw, 640px); display: grid; grid-template-columns: auto 1fr auto; gap: .4rem .6rem; align-items: center; font-size: .85rem; }
-  input { font: .8rem ui-monospace, monospace; padding: .35rem .5rem; width: 100%; border: 1px solid #8884; border-radius: 4px;
-          background: transparent; color: inherit; }
-  button { font: inherit; padding: .25rem .6rem; border: 1px solid #8886; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+  body { margin: 0; min-height: 100vh; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText;
+         background-image: radial-gradient(60rem 26rem at 15% -8rem, color-mix(in srgb, var(--logo) 18%, transparent), transparent),
+                           radial-gradient(40rem 20rem at 95% -6rem, color-mix(in srgb, var(--logo) 9%, transparent), transparent);
+         background-repeat: no-repeat; }
+  main { width: min(94vw, 1200px); min-height: 100vh; margin: 0 auto; padding: 1.4rem 0 2rem; display: grid; grid-template-rows: auto 1fr; gap: 1.4rem; }
+  button { font: inherit; cursor: pointer; }
   [hidden] { display: none !important; }
+  .brand { display: inline-flex; align-items: center; gap: .4rem; font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--logo);
+           text-decoration: none; padding: .25rem .55rem .25rem .3rem; margin-left: -.3rem; border-radius: 999px; transition: background .15s; }
+  .brand:hover { background: color-mix(in srgb, var(--logo) 12%, transparent); }
+  .brand:focus-visible { outline: 2px solid var(--logo); outline-offset: 2px; }
+  .brand svg { width: 1.3rem; height: 1.3rem; }
+  .stage { display: grid; justify-items: center; align-content: center; gap: 1rem; min-height: 0; text-align: center; }
+
+  /* decrypting, and what can go wrong */
+  #msg { margin: 0; display: flex; align-items: center; gap: .7rem; padding: 1rem 1.2rem; border-radius: .9rem; border: 1px solid var(--line);
+         background: var(--soft); max-width: 34rem; text-align: left; }
+  #msg::before { content: ""; flex: none; width: 1.1rem; height: 1.1rem; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--logo);
+                 animation: spin .8s linear infinite; }
+  #msg.error { color: #e0454f; border-color: color-mix(in srgb, #e0454f 40%, transparent); background: color-mix(in srgb, #e0454f 8%, transparent); }
+  #msg.error::before { content: "!"; animation: none; display: grid; place-items: center; font-weight: 800; font-size: .75rem; border-color: currentColor; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+
+  /* the image */
+  .frame { position: relative; max-width: 100%; border-radius: 14px; overflow: hidden; line-height: 0; background: var(--soft);
+           box-shadow: 0 1px 0 var(--line), 0 24px 70px rgb(0 0 0 / .35); animation: reveal .45s ease; }
+  @keyframes reveal { from { opacity: 0; transform: scale(.985); } }
+  #img { display: block; max-width: 100%; max-height: 74vh; width: auto; height: auto; }
+  .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; margin: 0; padding: 0; list-style: none; }
+  .chips li { display: inline-flex; align-items: center; gap: .35rem; padding: .25rem .7rem; border-radius: 999px; border: 1px solid var(--line);
+              background: color-mix(in srgb, Canvas 75%, transparent); font-size: .8rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .chips li.sealed { color: #fff; border-color: transparent; background: linear-gradient(135deg, var(--logo), var(--accent)); }
+  .chips li.kind { color: var(--logo); border-color: color-mix(in srgb, var(--logo) 35%, var(--line)); background: color-mix(in srgb, var(--logo) 9%, transparent); }
+  .chips svg { width: .9rem; height: .9rem; }
+
+  /* the secret link */
+  .share { display: flex; align-items: center; gap: .5rem; width: min(100%, 36rem); padding: .35rem .35rem .35rem .85rem; border-radius: 999px;
+           border: 1px solid var(--line); background: color-mix(in srgb, Canvas 80%, transparent); backdrop-filter: blur(8px); }
+  .share > svg { flex: none; width: 1rem; height: 1rem; color: var(--muted); }
+  #link { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--muted); font: .8rem ui-monospace, monospace; text-overflow: ellipsis; padding: .3rem 0; }
+  #link:focus { outline: none; color: CanvasText; }
+  #copy { flex: none; border: 0; border-radius: 999px; padding: .45rem 1rem; font-weight: 650; font-size: .85rem; color: #fff;
+          background: linear-gradient(135deg, var(--logo), var(--accent)); box-shadow: 0 4px 14px color-mix(in srgb, var(--logo) 35%, transparent); }
+  #copy:hover { filter: brightness(1.08); }
+  #note { margin: 0; display: inline-flex; align-items: center; gap: .45rem; max-width: 36rem; font-size: .82rem; color: var(--muted); }
+  #note svg { flex: none; width: 1rem; height: 1rem; color: var(--logo); }
+  @media (prefers-color-scheme: dark) { .brand, .chips li.kind, #note svg { color: var(--logo-soft); } }
+  @media (prefers-reduced-motion: reduce) { .frame, #msg::before { animation: none; } }
 </style>
 </head>
 <body>
 <main>
-  <p id="msg">Decrypting…</p>
-  <img id="img" alt="Encrypted image shared with Pixie" hidden>
-  <p class="meta" id="meta" hidden></p>
-  <div class="links" id="links" hidden>
-    <span>Link</span><input id="link" readonly><button id="copy">Copy</button>
+  <header><a class="brand" href="/v1/contract/web/{{pixie_app}}/" title="Pixie: share your own images"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg>Pixie</a></header>
+  <div class="stage">
+    <p id="msg">Decrypting…</p>
+    <div class="frame" id="frame" hidden><img id="img" alt="Encrypted image shared with Pixie"></div>
+    <ul class="chips" id="meta" hidden></ul>
+    <div class="share" id="links" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14 9l2 2"/></svg><input id="link" readonly aria-label="Secret link"><button id="copy">Copy link</button></div>
+    <p id="note" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg><span>Only people with this exact link can see the image. It can't be deleted or revoked.</span></p>
   </div>
-  <p class="meta" id="note" hidden>Encrypted: only people with this exact link can see the image. It can't be deleted or revoked.</p>
 </main>
 <noscript><p>This image is encrypted; viewing it needs JavaScript.</p></noscript>
 <script src="pixie:freenet.js"></script>
@@ -37,15 +76,66 @@
 "use strict";
 
 // Format: src/sealed.zig. This page is the same for every encrypted image, and
-// pinned: pixie_sealed accepts only these exact bytes (with freenet.js inlined),
+// pinned: pixie_sealed accepts only these exact bytes (with freenet.js and Pixie's id inlined),
 // so editing this file means a new pixie_sealed contract version.
 // It talks to nothing but this image's own contract (no counter, no tracking).
 
 const MAX_SIDE = 16384;        // common.max_side
 const MAX_IMAGE = 4 * 1024 * 1024; // common.max_image
 
+// The logo links to Pixie (its id is filled in at build time). The node's shell
+// runs this page in a sandboxed frame without top-level navigation, and a shell
+// page refuses to be framed, so a plain link would show a blank page: the shell's
+// "navigate" message loads Pixie in the whole tab instead. (A message to the page
+// around this one, not a request; ctrl/middle clicks still open a new tab.)
+document.addEventListener("click", (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest ? e.target.closest("a[href]") : null;
+  if (!a || a.target || window.parent === window) return;
+  const url = new URL(a.getAttribute("href"), location.href);
+  if (url.host !== location.host || !/^\/v[12]\/contract\/web\//.test(url.pathname)) return;
+  e.preventDefault();
+  window.parent.postMessage({ __freenet_shell__: true, type: "navigate", href: url.pathname + url.search + url.hash }, "*");
+});
+
 const $ = (id) => document.getElementById(id);
 const fail = (text) => { $("msg").textContent = text; $("msg").className = "error"; };
+const LOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg>';
+
+// The old way to copy: select the text in a hidden field and copy it, within the
+// click. Unlike the clipboard API, Safari allows it in the shell's sandboxed frame
+// (where both navigator.clipboard and the shell's message are refused), and it has
+// no length limit. Returns whether it worked.
+function legacyCopy(text) {
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    const active = document.activeElement;
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch {}
+    area.remove();
+    active?.focus?.();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// Copying: first the old way (works in Safari, in the shell's sandboxed frame).
+// Else the clipboard API, and in the shell its "clipboard" message, sent during
+// the click (Safari and Firefox don't grant clipboard-write to the shell's
+// opaque-origin frame). That's a message to the page around this one, not a
+// request to the network.
+async function copyLink(text) {
+  if (legacyCopy(text)) return true;
+  const framed = window.parent !== window;
+  if (framed) window.parent.postMessage({ __freenet_shell__: true, type: "clipboard", text }, "*");
+  try { await navigator.clipboard.writeText(text); return true; } catch { return framed; }
+}
 
 function fromBase64url(s) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(s)) return null;
@@ -187,16 +277,21 @@ window.addEventListener("hashchange", () => location.reload());
   $("img").src = URL.createObjectURL(new Blob([image], { type: inner.mime }));
   $("img").width = inner.width;
   $("img").height = inner.height;
-  $("img").hidden = false;
+  $("frame").hidden = false;
   $("msg").hidden = true;
-  $("meta").textContent = `${inner.width} × ${inner.height} · ${size(inner.size)} · ${inner.mime.slice(6).toUpperCase()} · encrypted`;
+  const chip = (text, cls = "") => { const li = document.createElement("li"); li.className = cls; li.textContent = text; return li; };
+  const sealedChip = chip("Encrypted", "sealed");
+  sealedChip.insertAdjacentHTML("afterbegin", LOCK); // a constant icon
+  $("meta").replaceChildren(sealedChip, chip(`${inner.width} × ${inner.height}`), chip(size(inner.size)), chip(inner.mime.slice(6).toUpperCase(), "kind"));
   $("meta").hidden = false;
   $("link").value = `${location.protocol}//${location.host}/v1/contract/web/${imageKey}/#k=${k}`;
   $("links").hidden = false;
   $("note").hidden = false;
-  $("copy").onclick = () => {
-    $("link").select();
-    navigator.clipboard?.writeText($("link").value).then(() => { $("copy").textContent = "Copied"; }, () => {});
+  $("copy").onclick = async () => {
+    const copied = await copyLink($("link").value);
+    if (!copied) $("link").select(); // copy the selection by hand
+    $("copy").textContent = copied ? "Copied" : "Can't copy";
+    setTimeout(() => { $("copy").textContent = "Copy link"; }, 1600);
   };
 })();
 </script>

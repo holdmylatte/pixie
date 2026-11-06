@@ -13,8 +13,9 @@
 //! 2. `{{views_code}}` in viewer.html becomes the pixie_views code hash (hex
 //!    BLAKE3 of its Wasm), so the public viewer finds its counter, and
 //!    `{{pixie_app}}` becomes Pixie's own id (base58, from freenet-zig's
-//!    `addAppId`), so its "Share your own images" link goes to the real Pixie.
-//!    album.html gets Pixie's id the same way (its items open through Pixie);
+//!    `addAppId`), so its "Share your own images" link and its logo go to the real
+//!    Pixie. album.html (its items open through Pixie) and sealed.html get Pixie's
+//!    id the same way, wherever `{{pixie_app}}` appears;
 //! 3. the viewers go into index.html, in place of `<!-- pixie:templates -->`,
 //!    as a JSON script block: `<script type="application/json" id="pixie-templates">`
 //!    with `{"viewer", "sealed", "sealed_blake3", "views_code", "album",
@@ -156,11 +157,13 @@ pub fn generate(gpa: std.mem.Allocator, in: Inputs) Error!Output {
     if (std.mem.count(u8, viewer_inlined, views_code_marker) != 1) return error.MissingViewsCode;
     const with_views = try std.mem.replaceOwned(u8, gpa, viewer_inlined, views_code_marker, &views_code);
     const app_id = try appId(app_id_file);
-    if (std.mem.count(u8, with_views, app_marker) != 1) return error.MissingAppLink;
+    // Pixie's id, in every link to Pixie (the "Share your own images" link at least,
+    // and the logo); the encrypted viewer's links to Pixie are optional.
+    if (std.mem.count(u8, with_views, app_marker) == 0) return error.MissingAppLink;
     const viewer_page = try std.mem.replaceOwned(u8, gpa, with_views, app_marker, app_id);
-    const sealed_page = try withClient(gpa, sealed, inline_client);
+    const sealed_page = try std.mem.replaceOwned(u8, gpa, try withClient(gpa, sealed, inline_client), app_marker, app_id);
     const album_inlined = try withClient(gpa, in.album, inline_client);
-    if (std.mem.count(u8, album_inlined, app_marker) != 1) return error.MissingAppLink;
+    if (std.mem.count(u8, album_inlined, app_marker) == 0) return error.MissingAppLink;
     const album_page = try std.mem.replaceOwned(u8, gpa, album_inlined, app_marker, app_id);
     // Checked after inlining, so a `{{` inside freenet.js is caught too.
     try checkPlaceholders(viewer_page, &placeholders);
@@ -476,7 +479,11 @@ test "generate inlines the client and the templates, and pins the encrypted view
     try testing.expectError(error.InvalidAppId, generate(a, .{ .index = index, .viewer = viewer, .sealed = sealed, .client = "", .zon = zon, .views_wasm = wasm, .app_id_file = "0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl", .album = album }));
     try testing.expectError(error.InvalidAppId, generate(a, .{ .index = index, .viewer = viewer, .sealed = sealed, .client = "", .zon = zon, .views_wasm = wasm, .app_id_file = "\"><script>x</script>11111111111111111111", .album = album }));
     try testing.expectError(error.MissingAppLink, generate(a, .{ .index = index, .viewer = viewer, .sealed = sealed, .client = "", .zon = zon, .views_wasm = wasm, .app_id_file = app, .album = "<p>no link</p>" ++ client_tag }));
-    try testing.expectError(error.MissingAppLink, generate(a, .{ .index = index, .viewer = viewer, .sealed = sealed, .client = "", .zon = zon, .views_wasm = wasm, .app_id_file = app, .album = "{{pixie_app}}{{pixie_app}}" ++ client_tag }));
+    // Pixie's id wherever it appears (a logo and a "Share your own images" link)
+    const twice = try generate(a, .{ .index = index, .viewer = "{{views_code}}<a href=\"/{{pixie_app}}/\">logo</a>{{pixie_app}}" ++ client_tag, .sealed = "<a href=\"/{{pixie_app}}/\">Pixie</a>" ++ client_tag, .client = "", .zon = zon, .views_wasm = wasm, .app_id_file = app, .album = "{{pixie_app}}{{pixie_app}}" ++ client_tag });
+    try testing.expect(std.mem.indexOf(u8, twice.album, "{{") == null and std.mem.count(u8, twice.album, "11111111111111111111111111111111") == 2);
+    try testing.expect(std.mem.indexOf(u8, twice.public, "logo</a>11111111111111111111111111111111") != null);
+    try testing.expect(std.mem.indexOf(u8, twice.pin, "<a href=\\\"/11111111111111111111111111111111/\\\">Pixie</a>") != null);
     try testing.expectError(error.UnknownPlaceholder, generate(a, .{ .index = index, .viewer = viewer, .sealed = sealed, .client = "", .zon = zon, .views_wasm = wasm, .app_id_file = app, .album = "{{pixie_app}}{{file}}" ++ client_tag }));
     try testing.expectError(error.MissingClientTag, generate(a, .{ .index = index, .viewer = viewer, .sealed = sealed, .client = "", .zon = zon, .views_wasm = wasm, .app_id_file = app, .album = "{{pixie_app}}" }));
     try testing.expectError(error.UnknownPlaceholder, generate(a, .{ .index = index, .viewer = viewer, .sealed = "{{file}}" ++ client_tag, .client = "", .zon = zon, .views_wasm = wasm, .app_id_file = app, .album = album }));

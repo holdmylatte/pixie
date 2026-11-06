@@ -5,29 +5,76 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Image · Pixie</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root { color-scheme: light dark; --logo: #9b3fe0; --logo-soft: #d6aefb; --accent: #b65cf0; --amber: #f2b632;
+          --line: color-mix(in srgb, CanvasText 14%, transparent); --soft: color-mix(in srgb, CanvasText 6%, transparent);
+          --muted: color-mix(in srgb, CanvasText 62%, transparent); }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif;
-         background: Canvas; color: CanvasText; }
-  main { width: min(96vw, 1400px); padding: 1.5rem 0; display: grid; gap: .75rem; justify-items: center; }
-  img { max-width: 100%; max-height: 82vh; width: auto; height: auto; border-radius: 6px; }
-  .meta { margin: 0; font-size: .85rem; opacity: .7; }
-  .links { width: min(92vw, 640px); display: grid; grid-template-columns: auto 1fr auto; gap: .4rem .6rem; align-items: center; font-size: .85rem; }
-  input { font: .8rem ui-monospace, monospace; padding: .35rem .5rem; width: 100%; border: 1px solid #8884; border-radius: 4px;
-          background: transparent; color: inherit; }
-  button { font: inherit; padding: .25rem .6rem; border: 1px solid #8886; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+  body { margin: 0; min-height: 100vh; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText;
+         background-image: radial-gradient(60rem 26rem at 15% -8rem, color-mix(in srgb, var(--logo) 16%, transparent), transparent),
+                           radial-gradient(40rem 20rem at 95% -6rem, color-mix(in srgb, var(--amber) 9%, transparent), transparent);
+         background-repeat: no-repeat; }
+  main { width: min(94vw, 1200px); min-height: 100vh; margin: 0 auto; padding: 1.4rem 0 2rem; display: grid; grid-template-rows: auto 1fr auto; gap: 1.4rem; }
+  a { color: inherit; }
+  button { font: inherit; cursor: pointer; }
   [hidden] { display: none !important; }
+  .brand { display: inline-flex; align-items: center; gap: .4rem; font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--logo);
+           text-decoration: none; padding: .25rem .55rem .25rem .3rem; margin-left: -.3rem; border-radius: 999px; transition: background .15s; }
+  .brand:hover { background: color-mix(in srgb, var(--logo) 12%, transparent); }
+  .brand:focus-visible { outline: 2px solid var(--logo); outline-offset: 2px; }
+  .brand svg { width: 1.3rem; height: 1.3rem; }
+
+  /* the image */
+  .stage { display: grid; justify-items: center; align-content: center; gap: 1rem; min-height: 0; }
+  .frame { display: block; max-width: 100%; border-radius: 14px; overflow: hidden; line-height: 0; cursor: zoom-in;
+           box-shadow: 0 1px 0 var(--line), 0 24px 70px rgb(0 0 0 / .35); background: var(--soft); transition: transform .3s ease, box-shadow .3s; }
+  .frame:hover { transform: translateY(-2px); box-shadow: 0 1px 0 var(--line), 0 30px 80px rgb(0 0 0 / .42); }
+  .frame img { display: block; max-width: 100%; max-height: 74vh; width: auto; height: auto; }
+  .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; margin: 0; padding: 0; list-style: none; }
+  .chips li { display: inline-flex; align-items: center; gap: .35rem; padding: .25rem .7rem; border-radius: 999px; border: 1px solid var(--line);
+              background: color-mix(in srgb, Canvas 75%, transparent); font-size: .8rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .chips li.kind { color: var(--logo); border-color: color-mix(in srgb, var(--logo) 35%, var(--line)); background: color-mix(in srgb, var(--logo) 9%, transparent); }
+  .chips svg { width: .95rem; height: .95rem; }
+
+  /* sharing */
+  .share-row { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; width: 100%; }
+  .share { display: flex; align-items: center; gap: .5rem; flex: 1 1 24rem; max-width: 36rem; padding: .35rem .35rem .35rem .85rem; border-radius: 999px;
+           border: 1px solid var(--line); background: color-mix(in srgb, Canvas 80%, transparent); backdrop-filter: blur(8px); }
+  .share > svg { flex: none; width: 1rem; height: 1rem; color: var(--muted); }
+  #page { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--muted); font: .8rem ui-monospace, monospace; text-overflow: ellipsis; padding: .3rem 0; }
+  #page:focus { outline: none; color: CanvasText; }
+  .primary { flex: none; border: 0; border-radius: 999px; padding: .45rem 1rem; font-weight: 650; font-size: .85rem; color: #fff;
+             background: linear-gradient(135deg, var(--logo), var(--accent)); box-shadow: 0 4px 14px color-mix(in srgb, var(--logo) 35%, transparent); }
+  .primary:hover { filter: brightness(1.08); }
+  .pill { display: inline-flex; align-items: center; gap: .4rem; padding: .5rem .95rem; border-radius: 999px; border: 1px solid var(--line);
+          background: color-mix(in srgb, Canvas 80%, transparent); color: inherit; text-decoration: none; font-size: .85rem; font-weight: 600;
+          transition: border-color .15s, background .15s, color .15s; }
+  .pill:hover { border-color: var(--logo); background: color-mix(in srgb, var(--logo) 8%, transparent); }
+  .pill svg { width: 1rem; height: 1rem; }
+  #keep { display: contents; } /* its link lines up with the other pills */
+  #keep-link:hover { color: #e0457b; border-color: #e0457b; background: color-mix(in srgb, #e0457b 8%, transparent); }
+
+  footer { display: flex; justify-content: center; padding-top: .4rem; }
+  #pixie svg { width: 1.15rem; height: 1.15rem; }
+  @media (prefers-color-scheme: dark) { .brand, .chips li.kind { color: var(--logo-soft); } }
+  @media (prefers-reduced-motion: reduce) { .frame { transition: none; } }
 </style>
 </head>
 <body>
 <main>
-  <a href="{{file}}"><img src="{{file}}" width="{{width}}" height="{{height}}" alt="Image shared with Pixie"></a>
-  <p class="meta">{{width}} × {{height}} · {{size}} · {{kind}}<span id="views" hidden></span></p>
-  <div class="links" id="links" hidden>
-    <span>Page</span><input id="page" readonly><button data-copy="page">Copy</button>
-    <span>Raw image</span><input id="raw" readonly><button data-copy="raw">Copy</button>
+  <header><a class="brand" href="/v1/contract/web/{{pixie_app}}/" title="Pixie: share your own images"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg>Pixie</a></header>
+  <div class="stage">
+    <a class="frame" href="{{file}}" title="Open the image file"><img src="{{file}}" width="{{width}}" height="{{height}}" alt="Image shared with Pixie"></a>
+    <ul class="chips">
+      <li>{{width}} × {{height}}</li><li>{{size}}</li><li class="kind">{{kind}}</li><li id="views" hidden></li>
+    </ul>
+    <div class="share-row" id="links" hidden>
+      <div class="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg><input id="page" readonly aria-label="Page link"><button class="primary" data-copy="page"><span>Copy link</span></button></div>
+      <input id="raw" readonly hidden>
+      <button class="pill" data-copy="raw" title="The image file itself, for embedding"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="9" cy="9" r="1.8"/><path d="m20.5 15-5-5-11 10.5"/></svg><span>Copy raw link</span></button>
+      <span id="keep" hidden><a class="pill" id="keep-link" title="Your node keeps hosting it while your Pixie is open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span>Keep on your node</span></a></span>
+    </div>
   </div>
-  <p class="meta"><span id="keep" hidden><a id="keep-link" title="Your node keeps hosting it while your Pixie is open">Keep this image on your node</a> · </span><a id="pixie" href="/v1/contract/web/{{pixie_app}}/">Share your own images with Pixie</a></p>
+  <footer><a class="pill" id="pixie" href="/v1/contract/web/{{pixie_app}}/"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg>Share your own images with Pixie</a></footer>
 </main>
 <script src="pixie:freenet.js"></script>
 <script>
@@ -54,10 +101,61 @@ document.addEventListener("click", (e) => {
   pixieGo(url.pathname + url.search + url.hash);
 });
 
+// The old way to copy: select the text in a hidden field and copy it, within the
+// click. Unlike the clipboard API, Safari allows it in the shell's sandboxed frame
+// (where both navigator.clipboard and the shell's message are refused), and it has
+// no length limit. Returns whether it worked.
+function legacyCopy(text) {
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    const active = document.activeElement;
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch {}
+    area.remove();
+    active?.focus?.();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// Copying. First the old way (legacyCopy). If that fails: the shell's frame is
+// sandboxed with an opaque origin, and Safari and Firefox don't grant it
+// clipboard-write, so navigator.clipboard may fail too; inside the shell the text
+// then also goes through its "clipboard" message, which the shell writes during
+// the click where the browser allows it (at most 2048 characters, once a second;
+// Safari refuses it, logging an unhandled NotAllowedError in the shell). Resolves to
+// "direct", "shell" (handed to the shell), "shell-cut" (only `cut`, the start that
+// fits, went to the shell) or null (not copied).
+const PIXIE_CLIPBOARD_MAX = 2048; // the shell's cap
+async function pixieCopy(text, cut = text.slice(0, PIXIE_CLIPBOARD_MAX)) {
+  if (legacyCopy(text)) return "direct"; // first, inside the click: works in Safari
+  const framed = window.parent !== window;
+  const viaShell = (t) => window.parent.postMessage({ __freenet_shell__: true, type: "clipboard", text: t }, "*");
+  // Within the click, before any await: the shell needs the click's user activation.
+  // A longer text waits for the direct write, so a cut copy never replaces a full one.
+  if (framed && text.length <= PIXIE_CLIPBOARD_MAX) viaShell(text);
+  try {
+    await navigator.clipboard.writeText(text);
+    return "direct";
+  } catch {
+    if (!framed) return null;
+    if (text.length <= PIXIE_CLIPBOARD_MAX) return "shell";
+    viaShell(cut);
+    return "shell-cut";
+  }
+}
+
 // Works without JavaScript too: the image and its link are plain HTML.
 
 const VIEWS_CODE = "{{views_code}}"; // code hash of the pixie_views contract (filled in at build time)
 const MAX_VIEWS = 10000;             // max_tokens in src/views.zig
+const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>';
 
 (function () {
   const p = location.pathname.split("/");
@@ -72,10 +170,14 @@ const MAX_VIEWS = 10000;             // max_tokens in src/views.zig
     document.getElementById("keep").hidden = false;
   }
   for (const b of document.querySelectorAll("button[data-copy]")) {
-    b.onclick = () => {
+    const label = b.querySelector("span") ?? b;
+    const text = label.textContent;
+    b.onclick = async () => {
       const input = document.getElementById(b.dataset.copy);
-      input.select();
-      navigator.clipboard?.writeText(input.value).then(() => { b.textContent = "Copied"; }, () => {});
+      const copied = await pixieCopy(input.value);
+      if (!copied && !input.hidden) input.select(); // copy the selection by hand
+      label.textContent = copied ? "Copied" : "Can't copy";
+      setTimeout(() => { label.textContent = text; }, 1600);
     };
   }
   countView(p[4]).catch(() => {}); // the counter is a nice-to-have; never break the page over it
@@ -97,7 +199,8 @@ async function countView(imageKey) {
     if (!state) return;
     const n = Math.max(0, Math.floor((state.length - 8) / 8));
     const el = document.getElementById("views");
-    el.textContent = ` · ${n >= MAX_VIEWS ? `${MAX_VIEWS.toLocaleString()}+` : n.toLocaleString()} ${n === 1 ? "view" : "views"}`;
+    el.innerHTML = EYE; // a constant icon; the count goes in as text
+    el.append(`${n >= MAX_VIEWS ? `${MAX_VIEWS.toLocaleString()}+` : n.toLocaleString()} ${n === 1 ? "view" : "views"}`);
     el.hidden = false;
   } finally {
     client.close(); // nothing else to do on the network

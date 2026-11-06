@@ -117,23 +117,97 @@
   #batch-list .side { display: flex; gap: .4rem; align-items: center; }
   #batch-list .act.remove { width: 1.95rem; padding: .35rem 0; color: var(--muted); }
   /* albums (PX-02): the editor, picking images from the list, album cards */
-  #album { display: grid; gap: .75rem; margin-bottom: .9rem; }
-  #album h2 { margin: 0; }
-  #album label.field { display: grid; gap: .25rem; font-size: .85rem; }
-  #album input[type=text] { font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: .375rem; background: var(--soft); color: inherit; }
-  #album .kind { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; font-size: .9rem; }
-  #album-items { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; max-height: 22rem; overflow: auto; }
-  #album-items li { display: grid; grid-template-columns: 2.5rem 1fr auto; gap: .6rem; align-items: center; padding: .3rem; border: 1px solid var(--line); border-radius: .4rem; font-size: .8rem; }
-  #album-items .thumb { width: 2.5rem; height: 2.5rem; border-radius: .3rem; overflow: hidden; background: var(--soft); display: grid; place-items: center; color: var(--logo); }
-  #album-items .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  #album-items .thumb svg { width: 1.2rem; height: 1.2rem; }
-  #album-items .side { display: flex; gap: .3rem; }
-  #album-items .act { flex: none; width: 1.95rem; padding: .3rem 0; }
+  #album { display: grid; gap: 1.1rem; margin-bottom: 1rem; padding: 1.4rem;
+           background: linear-gradient(180deg, color-mix(in srgb, var(--logo) 7%, transparent), transparent 9rem); }
+  #album .album-head { display: flex; gap: .9rem; align-items: center; }
+  #album .album-badge { flex: none; width: 2.9rem; height: 2.9rem; border-radius: .9rem; display: grid; place-items: center; color: #fff;
+                        background: linear-gradient(135deg, var(--logo), var(--accent)); box-shadow: 0 6px 18px color-mix(in srgb, var(--logo) 35%, transparent); }
+  #album .album-badge svg { width: 1.45rem; height: 1.45rem; }
+  #album .album-head-text { flex: 1; min-width: 0; }
+  #album .eyebrow { margin: 0 0 .1rem; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--logo); }
+  #album-title { width: 100%; font: 650 1.4rem/1.3 system-ui, sans-serif; letter-spacing: -.01em; padding: .1rem 0; border: 0;
+                 border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: inherit; transition: border-color .15s; }
+  #album-title::placeholder { color: var(--muted); opacity: .7; }
+  #album-title:hover { border-bottom-color: var(--line); }
+  #album-title:focus { outline: none; border-bottom-color: var(--logo); }
+  /* the kind: two cards instead of native radios (the inputs stay, invisible, for keyboard and screen readers) */
+  #album .kind { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+  @media (max-width: 540px) { #album .kind { grid-template-columns: 1fr; } }
+  .choice { position: relative; display: grid; grid-template-columns: auto 1fr auto; gap: .75rem; align-items: center;
+            padding: .8rem .9rem; border: 1px solid var(--line); border-radius: .8rem; cursor: pointer;
+            transition: border-color .15s, background .15s, box-shadow .15s; }
+  .choice:hover { border-color: color-mix(in srgb, var(--logo) 55%, var(--line)); }
+  .choice input { position: absolute; opacity: 0; pointer-events: none; }
+  .choice .choice-icon { width: 2.2rem; height: 2.2rem; border-radius: .65rem; display: grid; place-items: center; background: var(--soft); color: var(--muted);
+                         transition: background .15s, color .15s; }
+  .choice .choice-icon svg { width: 1.15rem; height: 1.15rem; }
+  .choice .choice-text { display: grid; min-width: 0; font-size: .92rem; }
+  .choice .choice-text small { font-size: .78rem; color: var(--muted); }
+  .choice .choice-dot { width: 1.15rem; height: 1.15rem; border-radius: 50%; border: 2px solid color-mix(in srgb, CanvasText 30%, transparent);
+                        transition: border-color .15s, box-shadow .15s; }
+  .choice:has(input:checked) { border-color: var(--logo); background: color-mix(in srgb, var(--logo) 11%, transparent);
+                               box-shadow: 0 0 0 1px var(--logo) inset; }
+  .choice:has(input:checked) .choice-icon { background: var(--logo); color: #fff; }
+  .choice:has(input:checked) .choice-dot { border-color: var(--logo); box-shadow: inset 0 0 0 3px Canvas, inset 0 0 0 9px var(--logo); }
+  .choice:has(input:focus-visible) { outline: 2px solid var(--logo-soft); outline-offset: 2px; }
+  .choice:has(input:disabled) { cursor: default; }
+  .choice:has(input:disabled):not(:has(input:checked)) { opacity: .4; }
+  .choice:has(input:disabled):hover { border-color: var(--line); }
+  .choice:has(input:disabled:checked):hover { border-color: var(--logo); }
+  #album-kind-note { margin: -.4rem 0 0; }
+  /* the images: a grid of tiles, then "Add images" */
+  #album .album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: .55rem; max-height: 26rem; overflow: auto;
+                       padding: .15rem; margin: -.15rem; }
+  #album-items { display: contents; list-style: none; }
+  #album-items li { position: relative; aspect-ratio: 1; border-radius: .7rem; overflow: hidden; background: var(--soft);
+                    box-shadow: 0 0 0 1px var(--line) inset; }
+  #album-items li > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #album-items .sealed-tile { width: 100%; height: 100%; display: grid; place-items: center; color: var(--logo);
+                              background: linear-gradient(135deg, color-mix(in srgb, var(--logo) 22%, transparent), color-mix(in srgb, var(--logo) 6%, transparent)); }
+  #album-items .sealed-tile svg { width: 1.6rem; height: 1.6rem; }
+  #album-items .num { position: absolute; top: .4rem; left: .4rem; min-width: 1.35rem; height: 1.35rem; padding: 0 .35rem; border-radius: 999px;
+                      display: grid; place-items: center; font-size: .7rem; font-weight: 700; font-variant-numeric: tabular-nums;
+                      color: #fff; background: rgb(0 0 0 / .55); backdrop-filter: blur(4px); }
+  #album-items .tools { position: absolute; inset: auto 0 0 0; display: flex; justify-content: center; gap: .3rem; padding: 1.4rem .35rem .4rem;
+                        background: linear-gradient(transparent, rgb(0 0 0 / .65)); opacity: 0; transform: translateY(.3rem); transition: opacity .15s, transform .15s; }
+  #album-items li:hover .tools, #album-items li:focus-within .tools { opacity: 1; transform: none; }
+  @media (hover: none) { #album-items .tools { opacity: 1; transform: none; } }
+  #album-items .tools button { width: 1.8rem; height: 1.8rem; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
+                               background: rgb(255 255 255 / .92); color: #222; }
+  #album-items .tools button svg { width: .95rem; height: .95rem; }
+  #album-items .tools button:hover:not(:disabled) { background: #fff; color: var(--logo); }
+  #album-items .tools button.remove:hover { color: #e0454f; }
+  #album-items .tools button:disabled { opacity: .35; }
+  #album-pick { aspect-ratio: 1; display: grid; place-items: center; align-content: center; gap: .3rem; padding: .5rem; border-radius: .7rem;
+                border: 2px dashed color-mix(in srgb, var(--logo) 45%, var(--line)); background: color-mix(in srgb, var(--logo) 5%, transparent);
+                color: var(--logo); font-size: .78rem; font-weight: 600; transition: background .15s, border-color .15s; }
+  #album-pick svg { width: 1.5rem; height: 1.5rem; }
+  #album-pick:hover:not(:disabled) { background: color-mix(in srgb, var(--logo) 12%, transparent); border-color: var(--logo); }
+  #album-pick.empty { grid-column: 1 / -1; aspect-ratio: auto; padding: 1.6rem 1rem; font-size: .9rem; }
   #album-error { color: #e0454f; margin: 0; }
-  #pick-bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .9rem; padding: .75rem 1rem; }
-  #pick-bar span { margin-right: auto; font-size: .9rem; }
-  #uploads li.unpickable { opacity: .4; }
-  #uploads li.picked { outline: 2px solid var(--logo); outline-offset: -2px; }
+  #album .album-foot { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding-top: .9rem; border-top: 1px solid var(--line); }
+  #album .album-foot #album-count { margin-right: auto; }
+  @media (prefers-color-scheme: dark) {
+    #album .eyebrow, #album-pick { color: var(--logo-soft); }
+    #album-items .sealed-tile { color: var(--logo-soft); }
+  }
+  /* picking: a floating bar at the bottom while the list is on screen, and a check on each card */
+  #pick-bar { position: sticky; bottom: 1rem; z-index: 5; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .9rem;
+              padding: .55rem .6rem .55rem 1.1rem; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--logo) 40%, var(--line));
+              background: color-mix(in srgb, Canvas 86%, var(--logo)); box-shadow: 0 10px 30px rgb(0 0 0 / .3); backdrop-filter: blur(10px); }
+  #pick-bar span { margin-right: auto; font-size: .88rem; font-weight: 600; }
+  #pick-bar button { border-radius: 999px; }
+  #uploads li.unpickable { opacity: .35; filter: grayscale(.6); }
+  #uploads li.pickable .thumb { position: relative; cursor: pointer; }
+  #uploads li.pickable .thumb::after { content: ""; position: absolute; top: .55rem; right: .55rem; width: 1.5rem; height: 1.5rem; border-radius: 50%;
+                                       display: grid; place-items: center; font-size: .85rem; font-weight: 800; color: #fff;
+                                       border: 2px solid #fff; background: rgb(0 0 0 / .3); box-shadow: 0 1px 5px rgb(0 0 0 / .45); }
+  #uploads li.picked { box-shadow: 0 0 0 2px var(--logo); border-color: var(--logo); }
+  #uploads li.picked .thumb::after { content: "✓"; background: var(--logo); border-color: var(--logo); }
+  /* album cards in the list */
+  #uploads .thumb.album { background: linear-gradient(135deg, color-mix(in srgb, var(--logo) 30%, transparent), color-mix(in srgb, var(--amber) 14%, transparent)); color: CanvasText; }
+  #uploads .thumb.album.sealed { background: linear-gradient(135deg, color-mix(in srgb, var(--logo) 38%, transparent), color-mix(in srgb, var(--logo) 8%, transparent)); }
+  #uploads .thumb.album svg { width: 2.1rem; height: 2.1rem; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -228,27 +302,41 @@
       </div>
     </div>
     <div id="album" class="card" hidden>
-      <h2 id="album-heading">New album</h2>
-      <label class="field">Title <input type="text" id="album-title" maxlength="200" placeholder="Optional" autocomplete="off"></label>
-      <div class="kind" id="album-kind">
-        <label><input type="radio" name="album-kind" value="public" checked> Public: anyone with Freenet can open it</label>
-        <label><input type="radio" name="album-kind" value="sealed"> Encrypted: only people with its link</label>
+      <div class="album-head">
+        <span class="album-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7.5" width="13" height="13" rx="2.5"/><path d="M7.5 4.5h10a3 3 0 0 1 3 3v10"/><path d="m16.5 17-4-4-9 7.5"/></svg></span>
+        <div class="album-head-text">
+          <p class="eyebrow" id="album-heading">New album</p>
+          <input type="text" id="album-title" maxlength="200" placeholder="Untitled album" autocomplete="off" aria-label="Album title">
+        </div>
+      </div>
+      <div class="kind" id="album-kind" role="radiogroup" aria-label="Who can open the album">
+        <label class="choice"><input type="radio" name="album-kind" value="public" checked>
+          <span class="choice-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5s1.1-6.1 3.4-8.5z"/></svg></span>
+          <span class="choice-text"><strong>Public</strong><small>Anyone on Freenet can open it</small></span>
+          <span class="choice-dot"></span></label>
+        <label class="choice"><input type="radio" name="album-kind" value="sealed">
+          <span class="choice-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg></span>
+          <span class="choice-text"><strong>Encrypted</strong><small>Only people with its link</small></span>
+          <span class="choice-dot"></span></label>
       </div>
       <p class="hint" id="album-kind-note"></p>
-      <ol id="album-items"></ol>
+      <div class="album-grid">
+        <ol id="album-items"></ol>
+        <button id="album-pick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span id="album-pick-label">Add images</span></button>
+      </div>
       <p id="album-error" hidden></p>
-      <div class="row">
-        <button id="album-pick" class="small">Add images from your list</button>
-        <button id="album-save" class="primary">Create album</button>
+      <div class="album-foot">
+        <span class="hint" id="album-count"></span>
         <button id="album-cancel">Cancel</button>
+        <button id="album-save" class="primary">Create album</button>
       </div>
     </div>
-    <div id="pick-bar" class="card" hidden>
-      <span id="pick-count"></span>
-      <button id="pick-done" class="small primary">Add to the album</button>
-      <button id="pick-cancel" class="small">Cancel</button>
-    </div>
     <ul id="uploads"></ul>
+    <div id="pick-bar" hidden>
+      <span id="pick-count"></span>
+      <button id="pick-cancel" class="small">Cancel</button>
+      <button id="pick-done" class="small primary">Add to the album</button>
+    </div>
     <p id="uploads-note" class="hint">Kept privately on your own node.</p>
   </section>
 </main>
@@ -675,6 +763,56 @@ document.addEventListener("click", (e) => {
   pixieGo(url.pathname + url.search + url.hash);
 });
 
+// The old way to copy: select the text in a hidden field and copy it, within the
+// click. Unlike the clipboard API, Safari allows it in the shell's sandboxed frame
+// (where both navigator.clipboard and the shell's message are refused), and it has
+// no length limit. Returns whether it worked.
+function legacyCopy(text) {
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    const active = document.activeElement;
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch {}
+    area.remove();
+    active?.focus?.();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// Copying. First the old way (legacyCopy). If that fails: the shell's frame is
+// sandboxed with an opaque origin, and Safari and Firefox don't grant it
+// clipboard-write, so navigator.clipboard may fail too; inside the shell the text
+// then also goes through its "clipboard" message, which the shell writes during
+// the click where the browser allows it (at most 2048 characters, once a second;
+// Safari refuses it, logging an unhandled NotAllowedError in the shell). Resolves to
+// "direct", "shell" (handed to the shell), "shell-cut" (only `cut`, the start that
+// fits, went to the shell) or null (not copied).
+const PIXIE_CLIPBOARD_MAX = 2048; // the shell's cap
+async function pixieCopy(text, cut = text.slice(0, PIXIE_CLIPBOARD_MAX)) {
+  if (legacyCopy(text)) return "direct"; // first, inside the click: works in Safari
+  const framed = window.parent !== window;
+  const viaShell = (t) => window.parent.postMessage({ __freenet_shell__: true, type: "clipboard", text: t }, "*");
+  // Within the click, before any await: the shell needs the click's user activation.
+  // A longer text waits for the direct write, so a cut copy never replaces a full one.
+  if (framed && text.length <= PIXIE_CLIPBOARD_MAX) viaShell(text);
+  try {
+    await navigator.clipboard.writeText(text);
+    return "direct";
+  } catch {
+    if (!framed) return null;
+    if (text.length <= PIXIE_CLIPBOARD_MAX) return "shell";
+    viaShell(cut);
+    return "shell-cut";
+  }
+}
+
 const $ = (id) => document.getElementById(id);
 const setStatus = (text, error = false) => { $("status").textContent = text; $("status").classList.toggle("error", error); };
 
@@ -913,16 +1051,17 @@ function showResult({ key, file = null, secret = null, preview = null, saved = t
   $("result").hidden = false;
 }
 
-async function copy(text, button, field = null) {
+/** Copies `text` (see pixieCopy) and says so on `button`; returns pixieCopy's answer. */
+async function copy(text, button, field = null, cut = undefined) {
   const label = button.dataset.label ?? (button.dataset.label = button.textContent);
-  try {
-    await navigator.clipboard.writeText(text);
-    button.textContent = "Copied";
-  } catch {
+  const copied = await pixieCopy(text, cut);
+  if (copied) button.textContent = "Copied";
+  else {
     field?.select(); // the user can copy the selection themselves
     button.textContent = field ? "Selected" : "Can't copy";
   }
   setTimeout(() => { button.textContent = label; }, 1400);
+  return copied;
 }
 
 // Small line icons (24x24, drawn with currentColor) for the upload cards.
@@ -936,8 +1075,8 @@ const ICONS = {
   close: ICON('<path d="M6 6l12 12M18 6 6 18"/>'),
   album: ICON('<rect x="3.5" y="7.5" width="13" height="13" rx="2.5"/><path d="M7.5 4.5h10a3 3 0 0 1 3 3v10"/><path d="m16.5 17-4-4-9 7.5"/>'),
   edit: ICON('<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/>'),
-  up: ICON('<path d="M12 19V5M6 11l6-6 6 6"/>'),
-  down: ICON('<path d="M12 5v14M6 13l6 6 6-6"/>'),
+  left: ICON('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
+  right: ICON('<path d="M5 12h14M13 6l6 6-6 6"/>'),
   retry: ICON('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4.5V11h-6.5"/>'),
 };
 
@@ -954,8 +1093,8 @@ function copyButton(icon, label, text, title) {
   };
   show(label);
   b.onclick = async () => {
-    try { await navigator.clipboard.writeText(text()); show("Copied"); b.classList.add("done"); }
-    catch { show("Can't copy"); }
+    if (await pixieCopy(text())) { show("Copied"); b.classList.add("done"); }
+    else show("Can't copy");
     setTimeout(() => { show(label); b.classList.remove("done"); }, 1400);
   };
   return b;
@@ -1332,7 +1471,12 @@ function renderBatch() {
 
 async function copyAllLinks() {
   const links = batch.filter((r) => r.result).map(rowLink);
-  if (links.length) await copy(links.join("\n"), $("batch-copy"));
+  if (!links.length) return;
+  // Through the shell only 2048 characters fit: then as many whole links as fit.
+  let fit = 0, length = 0;
+  for (const link of links) { if (length + link.length + (fit ? 1 : 0) > PIXIE_CLIPBOARD_MAX) break; length += link.length + (fit ? 1 : 0); fit++; }
+  const copied = await copy(links.join("\n"), $("batch-copy"), null, links.slice(0, fit).join("\n"));
+  if (copied === "shell-cut") setStatus(`Copied the first ${fit} of ${links.length} links: your browser lets Pixie copy at most ${PIXIE_CLIPBOARD_MAX} characters at once here. Copy the rest from their rows.`, true);
 }
 
 let keptAlive = false;
@@ -1725,7 +1869,7 @@ async function carryOverAlbumKeys() {
 function albumCard({ key, secret, info }) {
   const li = document.createElement("li");
   const thumb = document.createElement("a");
-  thumb.className = "thumb tile";
+  thumb.className = `thumb tile album${secret ? " sealed" : ""}`;
   thumb.href = `/v1/contract/web/${key}/${secret ? `#k=${secret}` : ""}`;
   thumb.innerHTML = ICONS.album;
   const label = document.createElement("span");
@@ -1831,44 +1975,52 @@ function closeEditor() {
 function renderEditor() {
   if (!editor) return;
   const n = editor.items.length;
-  $("album-kind-note").textContent = (editor.sealed
-    ? "Holds encrypted images only. Its link carries the key to the album and to every image in it, and can't be revoked."
-    : "Holds public images only. Anyone on Freenet can open it.") + (editor.key ? " You can change it later." : " You can add to it later; its link stays the same.");
+  $("album-kind-note").textContent = editor.sealed
+    ? "Its link carries the key to the album and to every image in it, and can't be revoked. Holds encrypted images only."
+    : `Holds public images only.${editor.key ? "" : " You can add to it later; its link stays the same."}`;
   for (const r of document.querySelectorAll('input[name="album-kind"]')) r.disabled = !!editor.key || n > 0;
   $("album-items").replaceChildren(...editor.items.map((item, i) => {
     const li = document.createElement("li");
-    const thumb = document.createElement("span");
-    thumb.className = "thumb";
-    if (item.secret) thumb.innerHTML = ICONS.lock;
-    else {
+    if (item.secret) {
+      const tile = document.createElement("span");
+      tile.className = "sealed-tile";
+      tile.title = "Encrypted image";
+      tile.innerHTML = ICONS.lock;
+      li.append(tile);
+    } else {
       const img = document.createElement("img");
       img.loading = "lazy";
       img.alt = "";
       img.src = `/v1/contract/web/${item.key}/${item.file}`;
-      thumb.append(img);
+      li.title = `${item.width}×${item.height}`;
+      li.append(img);
     }
-    const text = document.createElement("span");
-    text.textContent = item.secret ? `Encrypted image ${item.key.slice(0, 8)}…` : `${item.width}×${item.height} · ${item.key.slice(0, 8)}…`;
-    const side = document.createElement("span");
-    side.className = "side";
-    const button = (icon, label, disabled, f) => {
+    const num = document.createElement("span");
+    num.className = "num";
+    num.textContent = String(i + 1);
+    const tools = document.createElement("span");
+    tools.className = "tools";
+    const button = (icon, label, disabled, f, cls = "") => {
       const b = document.createElement("button");
-      b.className = "act";
+      b.className = cls;
       b.innerHTML = icon;
       b.title = label;
-      b.setAttribute("aria-label", label);
+      b.setAttribute("aria-label", `${label} (image ${i + 1})`);
       b.disabled = disabled;
       b.onclick = () => { f(); renderEditor(); };
       return b;
     };
-    side.append(
-      button(ICONS.up, "Move up", i === 0, () => editor.items.splice(i - 1, 0, ...editor.items.splice(i, 1))),
-      button(ICONS.down, "Move down", i === n - 1, () => editor.items.splice(i + 1, 0, ...editor.items.splice(i, 1))),
-      button(ICONS.close, "Remove from the album", false, () => editor.items.splice(i, 1)));
-    li.append(thumb, text, side);
+    tools.append(
+      button(ICONS.left, "Move earlier", i === 0, () => editor.items.splice(i - 1, 0, ...editor.items.splice(i, 1))),
+      button(ICONS.right, "Move later", i === n - 1, () => editor.items.splice(i + 1, 0, ...editor.items.splice(i, 1))),
+      button(ICONS.close, "Remove from the album", false, () => editor.items.splice(i, 1), "remove"));
+    li.append(num, tools);
     return li;
   }));
+  $("album-pick").classList.toggle("empty", n === 0);
+  $("album-pick-label").textContent = n === 0 ? `Add ${editor.sealed ? "encrypted" : "public"} images from your list` : "Add images";
   $("album-pick").disabled = n >= PIXIE_ALBUM_MAX_ITEMS || savingAlbum;
+  $("album-count").textContent = n === 0 ? "No images yet" : `${n} ${n === 1 ? "image" : "images"} · ${editor.sealed ? "encrypted" : "public"}`;
   $("album-save").disabled = savingAlbum || (!editor.key && n === 0);
 }
 
@@ -1880,12 +2032,12 @@ function startPicking() {
   $("pick-bar").hidden = false;
   updatePickBar();
   refreshUploads().catch(() => {});
-  $("pick-bar").scrollIntoView?.({ block: "nearest" });
+  $("uploads").scrollIntoView?.({ block: "start", behavior: "smooth" });
 }
 
 function updatePickBar() {
   const n = picking.size;
-  $("pick-count").textContent = `Pick ${editor.sealed ? "encrypted" : "public"} images for the album: ${n} picked.`;
+  $("pick-count").textContent = n ? `${n} ${editor.sealed ? "encrypted" : "public"} ${n === 1 ? "image" : "images"} picked` : `Pick ${editor.sealed ? "encrypted" : "public"} images for the album`;
   $("pick-done").disabled = n === 0;
 }
 
@@ -1897,7 +2049,14 @@ function canPick({ key, secret, info, sealed }) {
 
 /** In picking mode: the card's actions become one "Pick" toggle (or the card is greyed out). */
 function pickable(li, entry, actions) {
-  if (!canPick(entry)) { li.classList.add("unpickable"); actions.replaceChildren(); return; }
+  const thumb = li.children[0];
+  if (!canPick(entry)) {
+    li.classList.add("unpickable");
+    actions.replaceChildren();
+    if (thumb) thumb.onclick = (e) => e.preventDefault(); // not now: you're picking
+    return;
+  }
+  li.classList.add("pickable");
   const b = document.createElement("button");
   b.className = "act";
   const show = () => {
@@ -1906,7 +2065,9 @@ function pickable(li, entry, actions) {
     b.textContent = on ? "Picked" : "Pick";
     b.classList.toggle("done", on);
   };
-  b.onclick = () => { picking.has(entry.key) ? picking.delete(entry.key) : picking.add(entry.key); show(); updatePickBar(); };
+  const toggle = () => { picking.has(entry.key) ? picking.delete(entry.key) : picking.add(entry.key); show(); updatePickBar(); };
+  b.onclick = toggle;
+  if (thumb) thumb.onclick = (e) => { e.preventDefault(); toggle(); }; // the image picks it, rather than opening it
   show();
   actions.replaceChildren(b);
 }

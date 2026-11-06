@@ -24,7 +24,8 @@ web/index.html      uploader: compression, packing (tar, stored xz, state), encr
                     albums (editor, signing through the albums delegate, #open=)
 web/viewer.html     public viewer template: {{file}} {{width}} {{height}} {{size}} {{kind}}, plus
                     {{views_code}} and {{pixie_app}} (filled in at build time). PINNED by pixie_image
-web/sealed.html     encrypted viewer (no placeholders: identical for every encrypted image; PINNED)
+web/sealed.html     encrypted viewer ({{pixie_app}} filled in at build time for its logo link, otherwise
+                    identical for every encrypted image; PINNED)
 web/album.html      album page (PX-02): public and encrypted albums, items open through Pixie;
                     {{pixie_app}} filled in at build time, otherwise identical for every album. PINNED
 tools/gen_page.zig  build step: viewers + freenet.js -> JSON block in the uploader page, and the
@@ -91,7 +92,8 @@ release will. On a release:
   known pixie_album code (`albumOwnerOf`), so a missing line means albums of that
   release can't be edited. They stay editable because an edit keeps the album's
   own page from its state (the old contract accepts only its own pin).
-- **pixie_sealed** also gets `previous pixie_sealed` lines (an album opens its
+- **pixie_sealed** (changed for the next release: the restyled encrypted viewer)
+  also gets `previous pixie_sealed` lines (an album opens its
   encrypted images through Pixie's `#open=`, which checks the code hash).
 - The first release with albums adds `current albums` and `current pixie_album`.
 - **site:** must not change. It changes Pixie's id: a new URL, a new key for
@@ -234,8 +236,10 @@ the image's page. "Export list" includes album seeds (marked private).
   and the web container, not on the page, so it's known before the page is built).
   It used to be the uploader page's own key, written per upload: an uploader with a
   modified page could point it at a lookalike Pixie. Now it's part of the pinned
-  page. Tests use a made-up id (`11111111111111111111111111111111`), so
-  `zig build test` needs no key.
+  page. The logo of all three viewer pages (public, encrypted, album) links there
+  too. Tests use a made-up id (`11111111111111111111111111111111`), so
+  `zig build test` needs no key; the test build's pins of these pages therefore
+  differ from the real ones (only the id).
 - **No counter, no requests besides its own GET, on encrypted images** (the
   user's requirement). The public viewer's counter uses anonymous random tokens.
 - **The list answers only Pixie itself** (`d.requireApp()`): freenet-pack sets the
@@ -258,7 +262,7 @@ the image's page. "Export list" includes album seeds (marked private).
   (`cleanInfo`, key and secret regexes) before they reach the DOM.
 - **"Keep this image" (PX-01).** The public viewer links to
   `/v1/contract/web/{{pixie_app}}/#keep=<its key>` (built in JS from the "Share
-  your own images" link, since the gen tool allows `{{pixie_app}}` once). Pixie
+  your own images" link, which carries Pixie's id). Pixie
   (`checkKeep`) GETs the key and accepts it only if BLAKE3(code hash || BLAKE3(state))
   equals the key for this build's pixie_image or one in `PIXIE_PREVIOUS_IMAGES`
   (previous.js): anyone can write a `#keep=` link, and this way neither the link
@@ -320,16 +324,17 @@ the image's page. "Export list" includes album seeds (marked private).
   Bump it there; it changes only the uploader page, not images.
 - `web/index.html` must contain `<!-- pixie:templates -->`, `<!-- pixie:version -->` and the exact tag
   `<script src="freenet.js"></script>` once each; each viewer (and web/album.html) must contain
-  `<script src="pixie:freenet.js"></script>` once, and web/album.html `{{pixie_app}}` once
-  and no other placeholder. The gen tool checks.
+  `<script src="pixie:freenet.js"></script>` once; web/album.html needs `{{pixie_app}}` (at
+  least once) and no other placeholder. The gen tool checks.
 - **Editing web/album.html (or freenet.js) changes the pinned album page, so
   pixie_album's code, so the id of every new album.** Albums already made keep
   their page and stay editable. The album page has its own copy of the encrypted
   viewer's archive reader and decryption: sharing a file with web/sealed.html
   would change pixie_sealed's pin.
 - Viewer templates must not contain `{{` except real placeholders. The gen tool
-  needs `{{views_code}}` and `{{pixie_app}}` exactly once each in viewer.html (it
-  fills them in), then allows
+  needs `{{views_code}}` exactly once and `{{pixie_app}}` at least once in
+  viewer.html (it fills them in; `{{pixie_app}}` also wherever it appears in
+  sealed.html and album.html), then allows
   only file, width, height, size and kind there and none in sealed.html, checked
   after freenet.js is inlined. It rejects a freenet.js containing `<!--`, and checks
   both viewers against `common.max_page` (importing src/common.zig as `common`).
@@ -388,6 +393,18 @@ the image's page. "Export list" includes album seeds (marked private).
   own tests for them.
 - The shell forwards the top-level fragment to the iframe (shell_bridge.js,
   capped at 8192 chars) and keeps it in the address bar.
+- **Copying: the old way first** (`legacyCopy` / `pixieCopy` in web/index.html,
+  web/viewer.html and web/album.html; `legacyCopy` / `copyLink` in web/sealed.html).
+  The shell's iframe has an opaque origin, and Safari and Firefox don't grant it
+  `clipboard-write`, so `navigator.clipboard` fails there. The shell's own
+  `{ __freenet_shell__: true, type: "clipboard", text }` message doesn't help in
+  Safari either: the shell's write runs in a message handler, not in the click, so
+  Safari refuses it (an unhandled NotAllowedError logged in the shell, seen on a live
+  node). What works in Safari is the old way, inside the click: select the text in
+  a hidden textarea and `document.execCommand("copy")` (no length limit). So each
+  page tries that first; only if it fails does it try the clipboard API and, inside
+  the shell, the shell's message (sent within the click; at most 2048 characters,
+  so "Copy all links" then sends whole links and says how many).
 - **Test builds and code-hash checks.** "Keep this image" and `#open=` recognise
   images by code hash: this build's and the released ones (release/hashes.txt).
   Every change to the public viewer changes pixie_image's hash, so an image shared
@@ -467,6 +484,18 @@ the image's page. "Export list" includes album seeds (marked private).
   the node's origin and `blob:`), `crypto.subtle` in the sandboxed iframe,
   fragment forwarding (the shell source says yes), the viewers' WebSocket
   requests.
+
+- **Design pass (2026-11-06):** the album editor, the album page and the public
+  viewer were restyled (no change to formats or logic). Checked: all page suites
+  in jsc; states packed by the page with the new viewer template (24 B to 4 MiB)
+  pass `image.parse`, so `pixieFill` and `renderViewer` still agree; the looks
+  only in static Quick Look renders (no JavaScript, no hover), not in a browser.
+  web/sealed.html was restyled too, with Copy through the shell (the user's
+  choice): its reading, decryption and checks are byte for byte the old ones. An
+  image encrypted by the page's `pixieSeal` decrypts in the new page in jsc (good,
+  missing and wrong key, missing image; one request), and pixie_sealed accepts
+  that state with the new pin. **pixie_sealed changes at the next release** (new
+  encrypted keys; move 1.2.0's hash to `previous pixie_sealed`).
 
 - **Albums, step 1 (PX-02, 2026-11-06):** `src/album.zig` and its 21 tests pass
   (`zig build test`, with a stand-in pinned page); its Wasm passes the ABI check.

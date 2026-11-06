@@ -5,52 +5,123 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Album · Pixie</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root { color-scheme: light dark; --logo: #9b3fe0; --logo-soft: #d6aefb; --accent: #b65cf0; --amber: #f2b632;
+          --line: color-mix(in srgb, CanvasText 14%, transparent); --soft: color-mix(in srgb, CanvasText 6%, transparent);
+          --muted: color-mix(in srgb, CanvasText 62%, transparent); --row: 200px; }
+  @media (max-width: 640px) { :root { --row: 130px; } }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
-  main { width: min(96vw, 1400px); margin: 0 auto; padding: 1.5rem 0 3rem; display: grid; gap: 1rem; }
-  h1 { margin: 0; font-size: 1.4rem; overflow-wrap: anywhere; }
-  .meta { margin: 0; font-size: .85rem; opacity: .7; }
-  #msg.error { color: #e0454f; }
-  #grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: .6rem; }
-  #grid li { aspect-ratio: 1; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, CanvasText 6%, transparent); }
-  #grid button { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: zoom-in;
-                 font: inherit; font-size: .75rem; color: inherit; opacity: .9; }
-  #grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .links { width: min(92vw, 640px); display: grid; grid-template-columns: auto 1fr auto; gap: .4rem .6rem; align-items: center; font-size: .85rem; }
-  input { font: .8rem ui-monospace, monospace; padding: .35rem .5rem; width: 100%; border: 1px solid #8884; border-radius: 4px;
-          background: transparent; color: inherit; }
-  button { font: inherit; padding: .25rem .6rem; border: 1px solid #8886; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
-  #box { position: fixed; inset: 0; background: rgb(0 0 0 / .88); color: #fff; display: grid; grid-template-rows: 1fr auto;
-         place-items: center; padding: 1rem; gap: .75rem; }
-  #box img { max-width: 100%; max-height: calc(100vh - 6rem); border-radius: 4px; }
-  #box .bar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: center; align-items: center; font-size: .85rem; }
-  #box button, #box a { color: #fff; border-color: #fff6; }
-  #box a { padding: .25rem .6rem; border: 1px solid #fff6; border-radius: 4px; text-decoration: none; }
+  body { margin: 0; min-height: 100vh; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText;
+         background-image: radial-gradient(60rem 26rem at 15% -8rem, color-mix(in srgb, var(--logo) 16%, transparent), transparent),
+                           radial-gradient(40rem 20rem at 95% -6rem, color-mix(in srgb, var(--amber) 9%, transparent), transparent);
+         background-repeat: no-repeat; }
+  main { width: min(94vw, 1400px); margin: 0 auto; padding: 2rem 0 3rem; display: grid; gap: 1.6rem; }
+  a { color: inherit; }
+  button { font: inherit; cursor: pointer; }
   [hidden] { display: none !important; }
+
+  /* header */
+  header { display: grid; gap: .9rem; }
+  .brand { display: inline-flex; align-items: center; gap: .4rem; font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--logo);
+           text-decoration: none; padding: .25rem .55rem .25rem .3rem; margin-left: -.3rem; border-radius: 999px; transition: background .15s; }
+  .brand:hover { background: color-mix(in srgb, var(--logo) 12%, transparent); }
+  .brand:focus-visible { outline: 2px solid var(--logo); outline-offset: 2px; }
+  .brand svg { width: 1.3rem; height: 1.3rem; }
+  .titles { display: flex; align-items: center; gap: .75rem; min-width: 0; }
+  #lock { flex: none; width: 2.3rem; height: 2.3rem; border-radius: .7rem; display: grid; place-items: center; color: #fff;
+          background: linear-gradient(135deg, var(--logo), var(--accent)); box-shadow: 0 6px 18px color-mix(in srgb, var(--logo) 35%, transparent); }
+  #lock svg { width: 1.15rem; height: 1.15rem; }
+  h1 { margin: 0; font-size: clamp(1.7rem, 4vw, 2.6rem); line-height: 1.15; letter-spacing: -.02em; font-weight: 750; overflow-wrap: anywhere; }
+  #count { margin: 0; color: var(--muted); font-size: .92rem; font-variant-numeric: tabular-nums; }
+  .share { display: flex; align-items: center; gap: .5rem; max-width: 40rem; padding: .35rem .35rem .35rem .85rem; border-radius: 999px;
+           border: 1px solid var(--line); background: color-mix(in srgb, Canvas 80%, transparent); backdrop-filter: blur(8px); }
+  .share svg { flex: none; width: 1rem; height: 1rem; color: var(--muted); }
+  #link { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--muted); font: .8rem ui-monospace, monospace; text-overflow: ellipsis; padding: .3rem 0; }
+  #link:focus { outline: none; color: CanvasText; }
+  #copy { flex: none; border: 0; border-radius: 999px; padding: .45rem 1rem; font-weight: 650; font-size: .85rem; color: #fff;
+          background: linear-gradient(135deg, var(--logo), var(--accent)); box-shadow: 0 4px 14px color-mix(in srgb, var(--logo) 35%, transparent); }
+  #copy:hover { filter: brightness(1.08); }
+
+  /* messages: loading and errors */
+  #msg { margin: 0; display: flex; align-items: center; gap: .7rem; padding: 1rem 1.2rem; border-radius: .9rem; border: 1px solid var(--line);
+         background: var(--soft); max-width: 40rem; }
+  #msg::before { content: ""; flex: none; width: 1.1rem; height: 1.1rem; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--logo);
+                 animation: spin .8s linear infinite; }
+  #msg.error { color: #e0454f; border-color: color-mix(in srgb, #e0454f 40%, transparent); background: color-mix(in srgb, #e0454f 8%, transparent); }
+  #msg.error::before { content: "!"; animation: none; display: grid; place-items: center; font-weight: 800; font-size: .75rem; border-color: currentColor; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+
+  /* the grid: justified rows, every image at its own aspect ratio, in album order */
+  #grid { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  #grid::after { content: ""; flex-grow: 1000000; } /* the last row keeps its size */
+  #grid li { --w: 1; --h: 1; position: relative; flex-grow: calc(var(--w) / var(--h) * 100); flex-basis: calc(var(--w) / var(--h) * var(--row));
+             aspect-ratio: var(--w) / var(--h); min-width: 0; border-radius: 10px; overflow: hidden; background: var(--soft); }
+  #grid li.wait { background: linear-gradient(100deg, var(--soft) 30%, color-mix(in srgb, CanvasText 12%, transparent) 50%, var(--soft) 70%) 0 0 / 300% 100%;
+                  animation: shimmer 1.4s ease-in-out infinite; }
+  @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  #grid button { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; color: var(--muted); font-size: .78rem; cursor: zoom-in; }
+  #grid img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .35s ease, filter .35s; }
+  #grid li:hover img { transform: scale(1.035); filter: brightness(1.04); }
+  #grid button:focus-visible { outline: 3px solid var(--logo); outline-offset: -3px; border-radius: 10px; }
+  @media (prefers-reduced-motion: reduce) { #grid img, #grid li.wait, #msg::before { transition: none; animation: none; } }
+
+  /* footer */
+  footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.5rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
+  #note { margin: 0; max-width: 42rem; font-size: .85rem; color: var(--muted); }
+  #pixie { display: inline-flex; align-items: center; gap: .45rem; padding: .45rem .95rem .45rem .7rem; border-radius: 999px; border: 1px solid var(--line);
+           text-decoration: none; font-size: .85rem; font-weight: 600; transition: border-color .15s, background .15s; }
+  #pixie:hover { border-color: var(--logo); background: color-mix(in srgb, var(--logo) 8%, transparent); }
+  #pixie svg { width: 1.15rem; height: 1.15rem; }
+
+  /* the lightbox */
+  #box { position: fixed; inset: 0; z-index: 10; display: grid; grid-template-rows: auto 1fr; color: #fff;
+         background: rgb(10 8 14 / .9); backdrop-filter: blur(14px); animation: fade .18s ease; }
+  @keyframes fade { from { opacity: 0; } }
+  #box .bar { display: flex; align-items: center; gap: .5rem; padding: .8rem 1rem; }
+  #box-pos { margin-right: auto; font-size: .85rem; font-weight: 600; font-variant-numeric: tabular-nums; opacity: .85; }
+  #box .bar a, #box .bar button { display: inline-flex; align-items: center; gap: .35rem; padding: .4rem .85rem; border-radius: 999px; font-size: .82rem;
+                                  font-weight: 600; color: #fff; text-decoration: none; border: 1px solid rgb(255 255 255 / .22); background: rgb(255 255 255 / .08); }
+  #box .bar a:hover, #box .bar button:hover { background: rgb(255 255 255 / .18); }
+  #box .bar svg { width: .95rem; height: .95rem; }
+  #box-close { width: 2.2rem; height: 2.2rem; padding: 0 !important; justify-content: center; }
+  #box .stage { position: relative; display: grid; place-items: center; min-height: 0; padding: 0 4.5rem 1.5rem; }
+  #box-img { max-width: 100%; max-height: calc(100vh - 6rem); border-radius: 8px; box-shadow: 0 20px 60px rgb(0 0 0 / .55); }
+  #box .nav { position: absolute; top: 50%; translate: 0 -50%; width: 3rem; height: 3rem; border-radius: 50%; display: grid; place-items: center;
+              border: 1px solid rgb(255 255 255 / .2); background: rgb(255 255 255 / .1); color: #fff; }
+  #box .nav:hover { background: rgb(255 255 255 / .22); }
+  #box .nav:disabled { opacity: .25; cursor: default; }
+  #box .nav svg { width: 1.3rem; height: 1.3rem; }
+  #box-prev { left: 1rem; }
+  #box-next { right: 1rem; }
+  @media (max-width: 640px) { #box .stage { padding: 0 .5rem 4.5rem; } #box .nav { top: auto; bottom: .8rem; translate: none; } }
+  @media (prefers-color-scheme: dark) { .brand { color: var(--logo-soft); } }
 </style>
 </head>
 <body>
 <main>
-  <h1 id="title" hidden></h1>
+  <header>
+    <a class="brand" href="/v1/contract/web/{{pixie_app}}/" title="Pixie: share your own images"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg>Pixie album</a>
+    <div class="titles"><span id="lock" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg></span><h1 id="title" hidden></h1></div>
+    <p id="count" hidden></p>
+    <div class="share" id="links" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg><input id="link" readonly aria-label="Album link"><button id="copy">Copy link</button></div>
+  </header>
   <p id="msg">Loading the album…</p>
-  <p class="meta" id="count" hidden></p>
   <ul id="grid"></ul>
-  <div class="links" id="links" hidden>
-    <span>Album</span><input id="link" readonly><button id="copy">Copy</button>
-  </div>
-  <p class="meta" id="note" hidden></p>
-  <p class="meta"><a id="pixie" href="/v1/contract/web/{{pixie_app}}/">Share your own images with Pixie</a></p>
+  <footer>
+    <p id="note" hidden></p>
+    <a id="pixie" href="/v1/contract/web/{{pixie_app}}/"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg>Share your own images with Pixie</a>
+  </footer>
 </main>
 <div id="box" hidden role="dialog" aria-modal="true" aria-label="Image">
-  <img id="box-img" alt="">
   <div class="bar">
-    <button id="box-prev" aria-label="Previous">←</button>
     <span id="box-pos"></span>
-    <button id="box-next" aria-label="Next">→</button>
-    <a id="box-open" title="Pixie checks that it's a Pixie image first">Open its page</a>
-    <button id="box-raw" hidden>Copy raw link</button>
-    <button id="box-close">Close</button>
+    <a id="box-open" title="Pixie checks that it's a Pixie image first"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>Open its page</a>
+    <button id="box-raw" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="9" cy="9" r="1.8"/><path d="m20.5 15-5-5-11 10.5"/></svg><span>Copy raw link</span></button>
+    <button id="box-close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div class="stage">
+    <button class="nav" id="box-prev" aria-label="Previous"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <img id="box-img" alt="">
+    <button class="nav" id="box-next" aria-label="Next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
   </div>
 </div>
 <noscript><p>Viewing an album needs JavaScript.</p></noscript>
@@ -95,6 +166,56 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   pixieGo(url.pathname + url.search + url.hash);
 });
+
+// The old way to copy: select the text in a hidden field and copy it, within the
+// click. Unlike the clipboard API, Safari allows it in the shell's sandboxed frame
+// (where both navigator.clipboard and the shell's message are refused), and it has
+// no length limit. Returns whether it worked.
+function legacyCopy(text) {
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    const active = document.activeElement;
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch {}
+    area.remove();
+    active?.focus?.();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// Copying. First the old way (legacyCopy). If that fails: the shell's frame is
+// sandboxed with an opaque origin, and Safari and Firefox don't grant it
+// clipboard-write, so navigator.clipboard may fail too; inside the shell the text
+// then also goes through its "clipboard" message, which the shell writes during
+// the click where the browser allows it (at most 2048 characters, once a second;
+// Safari refuses it, logging an unhandled NotAllowedError in the shell). Resolves to
+// "direct", "shell" (handed to the shell), "shell-cut" (only `cut`, the start that
+// fits, went to the shell) or null (not copied).
+const PIXIE_CLIPBOARD_MAX = 2048; // the shell's cap
+async function pixieCopy(text, cut = text.slice(0, PIXIE_CLIPBOARD_MAX)) {
+  if (legacyCopy(text)) return "direct"; // first, inside the click: works in Safari
+  const framed = window.parent !== window;
+  const viaShell = (t) => window.parent.postMessage({ __freenet_shell__: true, type: "clipboard", text: t }, "*");
+  // Within the click, before any await: the shell needs the click's user activation.
+  // A longer text waits for the direct write, so a cut copy never replaces a full one.
+  if (framed && text.length <= PIXIE_CLIPBOARD_MAX) viaShell(text);
+  try {
+    await navigator.clipboard.writeText(text);
+    return "direct";
+  } catch {
+    if (!framed) return null;
+    if (text.length <= PIXIE_CLIPBOARD_MAX) return "shell";
+    viaShell(cut);
+    return "shell-cut";
+  }
+}
 
 const $ = (id) => document.getElementById(id);
 const fail = (text) => { $("msg").textContent = text; $("msg").className = "error"; $("msg").hidden = false; };
@@ -239,7 +360,7 @@ function sealedItems(plain) {
   return text === canonical ? { title: inner.title, items: inner.items } : null;
 }
 
-/** An encrypted image's state -> a blob URL of the image, checked as web/sealed.html does. */
+/** An encrypted image's state -> { url (a blob URL), width, height }, checked as web/sealed.html does. */
 async function openImage(state, secret) {
   let blob;
   try { blob = readArchive(state).get("image.sealed"); } catch { return null; }
@@ -252,7 +373,7 @@ async function openImage(state, secret) {
       || parts.text !== JSON.stringify({ mime: inner.mime, width: inner.width, height: inner.height, size: inner.size })) return null;
   const image = parts.rest.subarray(0, inner.size);
   if (image.length !== inner.size || sniff(image) !== inner.mime || !parts.rest.subarray(inner.size).every((b) => b === 0)) return null;
-  return URL.createObjectURL(new Blob([image], { type: inner.mime }));
+  return { url: URL.createObjectURL(new Blob([image], { type: inner.mime })), width: inner.width, height: inner.height };
 }
 
 // ---- the page ----
@@ -273,6 +394,9 @@ function show(i) {
   $("box-pos").textContent = `${i + 1} / ${tiles.length}`;
   $("box-open").href = openLink(tile.item);
   $("box-raw").hidden = !tile.item.file;
+  $("box-raw").lastChild.textContent = "Copy raw link";
+  $("box-prev").disabled = !tiles.slice(0, i).some((t) => t.src);
+  $("box-next").disabled = !tiles.slice(i + 1).some((t) => t.src);
   $("box").hidden = false;
   $("box-close").focus();
 }
@@ -290,8 +414,17 @@ function step(d) {
 $("box-prev").onclick = () => step(-1);
 $("box-next").onclick = () => step(1);
 $("box-close").onclick = close;
-$("box").onclick = (e) => { if (e.target === $("box")) close(); };
-$("box-raw").onclick = () => navigator.clipboard?.writeText(rawLink(tiles[shown].item)).then(() => { $("box-raw").textContent = "Copied"; }, () => {});
+$("box").onclick = (e) => { if (e.target === $("box") || e.target.classList?.contains("stage")) close(); };
+$("box-raw").onclick = async () => { $("box-raw").lastChild.textContent = (await pixieCopy(rawLink(tiles[shown].item))) ? "Copied" : "Can't copy"; };
+// swipe between images on a touch screen
+let swipeX = null;
+$("box").addEventListener("pointerdown", (e) => { swipeX = e.pointerType === "touch" ? e.clientX : null; });
+$("box").addEventListener("pointerup", (e) => {
+  if (swipeX === null) return;
+  const dx = e.clientX - swipeX;
+  swipeX = null;
+  if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1);
+});
 document.addEventListener("keydown", (e) => {
   if ($("box").hidden) return;
   if (e.key === "Escape") close();
@@ -299,8 +432,16 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowRight") step(1);
 });
 
+/** A tile sized to its image's aspect ratio (justified rows: see #grid in the style). */
+function shape(li, width, height) {
+  li.style.setProperty("--w", String(width));
+  li.style.setProperty("--h", String(height));
+}
+
 function tile(item, i) {
   const li = document.createElement("li");
+  if (item.width) shape(li, item.width, item.height);
+  else li.classList.add("wait"); // an encrypted image: square and shimmering until it's decrypted
   const button = document.createElement("button");
   button.setAttribute("aria-label", `Image ${i + 1}`);
   button.onclick = () => show(i);
@@ -311,6 +452,8 @@ function tile(item, i) {
 /** Puts the image into its tile. */
 function fill(t, src, width, height) {
   t.src = src;
+  t.li.classList.remove("wait");
+  if (width) shape(t.li, width, height);
   const img = document.createElement("img");
   img.alt = "";
   img.loading = "lazy"; // a public album can have 1000 images
@@ -329,15 +472,16 @@ function loadSealedLazily() {
     busy = true;
     while (queue.length) {
       const t = queue.shift();
-      let src = null;
+      let opened = null;
       try {
         const state = await client.contractAt(t.item.key).get();
-        if (state) src = await openImage(state, fromBase64url(t.item.secret));
-        if (!src) t.button.textContent = state ? "Can't show this image" : "Not found on Freenet";
+        if (state) opened = await openImage(state, fromBase64url(t.item.secret));
+        if (!opened) t.button.textContent = state ? "Can't show this image" : "Not found on Freenet";
       } catch {
         t.button.textContent = "Couldn't load this image";
       }
-      if (src) fill(t, src);
+      if (opened) fill(t, opened.url, opened.width, opened.height);
+      else t.li.classList.remove("wait");
     }
     busy = false;
   };
@@ -393,6 +537,7 @@ window.addEventListener("pagehide", () => client?.close());
   document.title = album.title ? `${album.title} · Pixie` : "Album · Pixie";
   $("title").textContent = album.title || "Album";
   $("title").hidden = false;
+  $("lock").hidden = !encrypted;
   $("msg").hidden = true;
   const n = album.items.length;
   $("count").textContent = `${n} ${n === 1 ? "image" : "images"}${encrypted ? " · encrypted" : ""}`;
@@ -408,9 +553,11 @@ window.addEventListener("pagehide", () => client?.close());
     ? "Encrypted: only people with this exact link can see the album and its images. The owner can change it; it can't be revoked."
     : "Anyone on Freenet can open this album. Its owner can add, remove and reorder images.";
   $("note").hidden = false;
-  $("copy").onclick = () => {
-    $("link").select();
-    navigator.clipboard?.writeText($("link").value).then(() => { $("copy").textContent = "Copied"; }, () => {});
+  $("copy").onclick = async () => {
+    const copied = await pixieCopy($("link").value);
+    if (!copied) $("link").select(); // copy the selection by hand
+    $("copy").textContent = copied ? "Copied" : "Can't copy";
+    setTimeout(() => { $("copy").textContent = "Copy link"; }, 1600);
   };
 })();
 </script>
