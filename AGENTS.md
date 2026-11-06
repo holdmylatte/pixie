@@ -14,16 +14,21 @@ merges, byte-exact wire formats.
 src/image.zig       pixie_image: public image (one instance per image)
 src/sealed.zig      pixie_sealed: encrypted image + the format, Padmé, reference seal/open, test vector
 src/views.zig       pixie_views: view counter of a public image (params = the image's id)
+src/reactions.zig   pixie_reactions: reactions to a public image (PX-07; params = the image's id)
+src/memory.zig      pixie_memory delegate: what a node remembers per public image (views counted,
+                    reactions given); its Wasm rides inside every public image page
 src/album.zig       pixie_album: an album, signed and updatable (PX-02)
 src/uploads.zig     uploads delegate: the user's list; answers only Pixie itself (`d.requireApp()`)
 src/albums.zig      albums delegate (PX-02): one Ed25519 key per album; signs album versions for Pixie only
+src/settings.zig    settings delegate: Pixie's switches (Encrypt, Keep the original, Reactions), for Pixie only
 src/addressed.zig   content-addressed contract logic (params = BLAKE3(state)) shared by image.zig and sealed.zig
 src/archive.zig     tar.xz -> files, strict (only the layout Pixie writes), + the canonical writer for tests
 src/common.zig      max_image, max_page, formats, hasMagic (shared; see "Gotchas")
 web/index.html      uploader: editing (rotate, crop, size), compression, packing (tar, stored xz, state), encryption, batch queue, list,
                     albums (editor, signing through the albums delegate, #open=)
-web/viewer.html     public viewer template: {{file}} {{width}} {{height}} {{size}} {{kind}}, plus
-                    {{views_code}} and {{pixie_app}} (filled in at build time). PINNED by pixie_image
+web/viewer.html     public viewer template: {{file}} {{width}} {{height}} {{size}} {{kind}} {{caption}} {{alt}},
+                    plus {{views_code}}, {{reactions_code}} and {{pixie_app}} (filled in at build time).
+                    PINNED by pixie_image
 web/sealed.html     encrypted viewer ({{pixie_app}} filled in at build time for its logo link, otherwise
                     identical for every encrypted image; PINNED)
 web/album.html      album page (PX-02): public and encrypted albums, items open through Pixie;
@@ -35,7 +40,7 @@ tools/gen_page.zig  build step: viewers + freenet.js -> JSON block in the upload
 tools/release.zig   build step: the built modules against release/hashes.txt, and previous.js for the page
                     (earlier uploads delegates and pixie_image builds)
 release/hashes.txt  the code hash of each module as released, and the earlier uploads delegates (newest first)
-build.zig           addContract x4, addDelegate x2, gen step, release step, addWebApp, addTests (+ tool tests);
+build.zig           addContract x5, addDelegate x2, gen step, release step, addWebApp, publish step, addTests (+ tool tests);
                     -Dsigning-key (test only) signs with another key
 nodetests/          end-to-end checks on real Freenet nodes (Python + Playwright, test tooling only:
                     nothing there takes part in `zig build`); see nodetests/README.md
@@ -48,7 +53,9 @@ fdev website init pixie   # once per machine: Pixie's signing key (build.zig nam
 zig build test
 zig build                 # a test build
 zig build -Drelease       # a release for the real network: fails unless release/hashes.txt matches
-nodetests/run.sh          # PX-03, PX-01, PX-02, PX-04, PX-06 on real nodes on loopback (about a minute; first run sets up a venv)
+zig build publish         # build, then `fdev publish` the site to your node (-Dnode-port=7509, -Dfdev=<path>);
+                          # with -Drelease, only a build that matches release/hashes.txt
+nodetests/run.sh          # PX-03, PX-01, PX-02, PX-04, PX-06, PX-07 on real nodes on loopback (about a minute; first run sets up a venv)
 ```
 
 `build.zig` gives only the key's *name*; freenet-pack finds the file in the freenet
@@ -62,7 +69,7 @@ Running on a node: see README.md.
 `release/hashes.txt` records each module's code hash as released on the real
 network (`current <module> <hash>`; `site` is freenet-zig's web container).
 Only real releases go there, never test builds. Publish to the real network only
-from `zig build -Drelease`: it fails when a module no longer matches (or has no
+from `zig build publish -Drelease` (or `zig build -Drelease`, then `fdev publish`): it fails when a module no longer matches (or has no
 line yet) and says what the change means. A plain `zig build` doesn't check;
 when its uploads delegate isn't the released one, the released one comes first
 in its previous delegates, so a test build carries lists over the way the next
@@ -87,6 +94,15 @@ release will. On a release:
 - **pixie_views:** new public images count under the new code; the list then
   shows no count for older ones (their pages still count). Update the line if
   that's acceptable.
+- **pixie_reactions** (new in 1.2.0, PX-07): like pixie_views. New public images
+  take reactions under the new code; older ones keep theirs on their own pages.
+  The first release with it adds `current pixie_reactions`.
+- **settings** (new in 1.2.0): a changed delegate starts empty, so the switches go
+  back to their defaults once; no `previous` lines needed. The first release adds
+  `current settings`.
+- **pixie_memory** (new in 1.2.0): its Wasm rides inside each public image's page,
+  so a change gives new images a new (empty) delegate and old images keep theirs.
+  Changing it changes pixie_image's pin too. The first release adds `current pixie_memory`.
 - **albums:** like uploads, but losing the keys freezes the albums. Move the old
   hash to `previous albums <hash> <note>`; the page copies the keys over
   (`carryOverAlbumKeys`: `list`, `export`, `import`). "Forget" on an album also
@@ -145,6 +161,32 @@ lowest; delta = tokens. The uploader creates it (state `"PXVIEWS1"`) right
 after the image; the public viewer adds one random token per page view.
 Counter id = BLAKE3(views code hash || image id); the gen tool puts the code
 hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
+
+Reactions (`src/reactions.zig`, PX-07): params = image id. A reaction is a random
+16-byte secret whose first byte is the reaction (0 to 5: ❤️ 👍 😂 😮 😢 🔥 in the
+viewer's `REACTIONS`); the contract stores its token, and publishing the secret
+takes the reaction back (only its owner has it):
+
+```
+token  = kind | first 7 bytes of BLAKE3(secret)     (u64)
+state  = "PXREACT2" | u32 BE n | n tokens (sorted, unique) | undo secrets (16 bytes, sorted, unique)
+delta  = u32 BE n | n tokens | undo secrets          (any order)
+```
+
+Merge = a pure function of everything seen: a secret brings its token; each
+reaction keeps its lowest 1,000 tokens, undone ones included; a secret is kept
+only while its token is. So any order gives the same state. A reaction counts
+while its token is there and its secret isn't. The uploader creates it
+(`"PXREACT2"` + u32 0) next to the counter, unless reactions are off (metadata
+`"reactions":false`, rendered into the page as `REACTIONS_ON`). Id =
+BLAKE3(reactions code hash || image id), the hash in place of `{{reactions_code}}`.
+
+Memory (`src/memory.zig`, delegate `pixie_memory`, no parameters): the public
+viewer carries its Wasm (`{{memory_wasm}}`, base64, and `{{memory_code}}`) and
+registers it on whatever node opens the page. Record per asking page, named by
+the sender id the node attests: `"img:<id hex>"` -> `"<viewed 0|1>"` then
+`" <kind>:<secret hex>"` per reaction. Requests: `get`, `react <kind> <hex>` (->
+`ok <hex>` or `had <hex>`: one secret per reaction), `forget <kind>`, `viewed`.
 
 Album (`src/album.zig`, PX-02, not released yet; the reasons are in
 tasks/PX-02-albums.md). Unlike images, an album changes: its owner signs new
@@ -270,7 +312,8 @@ the image's page. "Export list" includes album seeds (marked private).
   is removed. A public image shared before has the same key (same bytes), so an
   existing confirmed entry is never overwritten with a pending one or removed. Entries from the delegate and from imports are validated
   (`cleanInfo`, key and secret regexes) before they reach the DOM.
-- **"Keep this image" (PX-01).** The public viewer links to
+- **"Save to your Pixie" (PX-01; called "Keep this image" until 2026-11-06, and
+  still `#keep=`, `checkKeep`, `"k":1` in the code).** The public viewer links to
   `/v1/contract/web/{{pixie_app}}/#keep=<its key>` (built in JS from the "Share
   your own images" link, which carries Pixie's id). Pixie
   (`checkKeep`) GETs the key and accepts it only if BLAKE3(code hash || BLAKE3(state))
@@ -278,11 +321,15 @@ the image's page. "Export list" includes album seeds (marked private).
   (previous.js): anyone can write a `#keep=` link, and this way neither the link
   nor the node can pass off another contract. It shows the image and asks; on yes
   it saves the entry with `"k":1` (kept, someone else's image) and subscribes. Kept
-  entries are labelled "Kept" and have their own keep-alive budget
+  entries are labelled "Saved" and have their own keep-alive budget
   (`KEEP_ALIVE_KEPT` = 5, after your own `KEEP_ALIVE` = 10). The delegate treats
   info as opaque, so `k` needed no delegate change; older pages drop it in
   `cleanInfo` and show a kept image as an upload. Public images only: an encrypted
   one would need its secret in the link and a change to the pinned encrypted viewer.
+  Renamed because "Keep on your node" promised more than it does: opening an image
+  already keeps a copy on the node (see Gotchas, "How a node keeps contracts"); what
+  saving adds is the list entry and, while Pixie is open, a subscription that puts
+  the image last in line for eviction.
 - **Albums (PX-02).** "New album" in the list opens an editor: a title, public
   or encrypted (fixed once it holds images; public albums take public images,
   encrypted ones encrypted images), and images picked from the list (cards get a
@@ -331,6 +378,37 @@ the image's page. "Export list" includes album seeds (marked private).
   Editing a GIF re-encodes it, so it keeps only its first frame (the note says so).
   One image at a time; an edited image keeps its edits when it joins the queue
   (`row.edits`), but queue rows can't be edited themselves.
+- **Reactions (PX-07).** Six fixed reactions in their own contract per image
+  (`pixie_reactions`), so pixie_views and every view counter id stay as they were.
+  Anonymous: a token says nothing about who reacted. Public images only; the owner
+  can turn them off when sharing ("Reactions" switch, `"reactions":false`).
+  Comments were left out (the user's call): parked as tasks/PX-09-comments.md.
+- **The switches are remembered (settings delegate, 2026-11-06).** Encrypt, "Keep
+  the original file" and Reactions stay as the user left them: Pixie's page has no
+  storage either (same sandbox), so `loadSettings` reads them from a small
+  delegate on connecting (`get`; `set <json>` on every change, `{"e","o","r"}` as
+  0/1). A switch changed before they arrive wins. Its own delegate, not a command
+  in `uploads`: changing that code would give the list a new key and leave the
+  entries behind. Losing the settings costs only switches back at their defaults.
+  They can't be known before the first paint (they're on the node, behind the
+  WebSocket), so the switches and the drop hint start `.settling`: invisible but
+  in place, transitions off; `showSwitches` reveals them once the states are
+  applied (about 33 ms after load on a local node), or after 2.5 s without an
+  answer. `nodetests/test_settings.py` checks the states at the moment they appear.
+- **The node remembers, not the page (pixie_memory, 2026-11-06).** The viewer runs
+  in the shell's sandboxed frame without `allow-same-origin` (checked in
+  freenet-core's `server/client_api.rs`), so it has no storage: before this, a
+  reload allowed another view and the same reaction again, and a reaction couldn't
+  be taken back. Now the page registers a delegate it carries (the user chose this
+  over "only nodes that ran Pixie": it works for everyone, at about 28 KB more per
+  public image) and asks it: a view counts once per node, a reaction is given once
+  per node and can be taken back later (the page keeps its secret there). The
+  node attests which page asks, so a page sees only its own image's record. The
+  page heals on load: a reaction given but never merged is sent again, one taken
+  back elsewhere is forgotten. Without the delegate (a node that refuses it) the
+  page still works, remembering for the visit only. What it can't stop: someone
+  posting tokens straight to the contract, or using another node. With anonymous
+  reactions "one per person" can't be enforced, only made inconvenient.
 - **Viewers are real HTML files, assembled at build time** by
   `tools/gen_page.zig`, because both need freenet.js (WebSocket GET for the
   encrypted one, the counter for the public one). The uploader reads them from a
@@ -342,6 +420,23 @@ the image's page. "Export list" includes album seeds (marked private).
   contracts accept. `pixieSeal` must match `seal` byte for byte (the test vector).
 
 ## Gotchas
+
+- **How a node keeps contracts** (read in freenet-core 0.2.155, commit 39f20c5,
+  2026-11-06; paths under `crates/core/src/`). There's no separate cache: a node
+  that GETs a contract, and every node relaying the GET or the original PUT,
+  *hosts* it (`HostingCause` in `ring/hosting/cache.rs`) until it's evicted. The
+  web gateway's GET also subscribes and disconnects at once
+  (`server/path_handlers.rs::ensure_contract_cached`). Eviction happens only when
+  a node is over its byte budget (default RAM/8, clamped to 128 MiB..1 GiB, plus a
+  disk budget), and nothing expires by age. The order (`victim_order`) is: fewest
+  local subscriptions, then fewest downstream subscribers, then least recently
+  used. A subscription puts a contract last in line but is **not a pin**: it can
+  still go as a last resort. When a client disconnects, its subscriptions end and
+  the contract gets a fresh recency. An image nobody asks for can vanish from the
+  network entirely: "There is no last-resort PUT for a contract lost from near its
+  key" (`ring/hosting.rs`). Delegates can subscribe durably (no TTL, kept across
+  restarts, 256 per delegate) and can run in the background with a user grant, but
+  freenet-zig doesn't expose that yet (PX-10).
 
 - **The node's gateway refuses web-app states with metadata over 1 kB or a packed
   archive over 100 MB** ("failed unpacking contract" in the browser). Public
@@ -366,23 +461,24 @@ the image's page. "Export list" includes album seeds (marked private).
   viewer's archive reader and decryption: sharing a file with web/sealed.html
   would change pixie_sealed's pin.
 - Viewer templates must not contain `{{` except real placeholders. The gen tool
-  needs `{{views_code}}` exactly once and `{{pixie_app}}` at least once in
+  needs `{{views_code}}`, `{{reactions_code}}`, `{{memory_wasm}}` and `{{memory_code}}` exactly once and `{{pixie_app}}` at least once in
   viewer.html (it fills them in; `{{pixie_app}}` also wherever it appears in
   sealed.html and album.html), then allows
-  only file, width, height, size, kind, caption and alt there and none in sealed.html, checked
+  only file, width, height, size, kind, caption, alt and reactions there and none in sealed.html, checked
   after freenet.js is inlined. It rejects a freenet.js containing `<!--`, and checks
   both viewers against `common.max_page` (importing src/common.zig as `common`).
 - `pixieFill`/`pixieSize` in web/index.html and `renderViewer`/`sizeText` in
   src/image.zig must produce identical bytes, or every public upload is refused.
 - Page constants that mirror Zig ones: `PIXIE_MAX_IMAGE` = `max_image`,
   `PIXIE_MAX_PAGE` = `max_page`, `MAX_SIDE` = `max_side`, `MAX_INFO` = `max_info`,
-  `MAX_VIEWS` = `max_tokens`, `PIXIE_ALBUM_MAX_ITEMS` / `PIXIE_ALBUM_MAX_TITLE` =
+  `MAX_VIEWS` = `max_tokens`, web/viewer.html's `MAX_REACTIONS` / `REACTIONS.length` =
+  reactions.zig's `max_per_kind` / `kinds`, `PIXIE_ALBUM_MAX_ITEMS` / `PIXIE_ALBUM_MAX_TITLE` =
   album.zig's `max_items` / `max_title` (and web/album.html's `MAX_ITEMS` / `MAX_TITLE`),
   `PIXIE_MAX_CAPTION` / `PIXIE_DEFAULT_ALT` = common.zig's `max_caption` / `default_alt`
   (and `MAX_CAPTION` in web/sealed.html and web/album.html).
 - **Changing a contract file changes every future key of that kind** (also
-  library changes it uses and Zig upgrades). Changing `web/viewer.html`, freenet.js
-  or src/views.zig changes the pinned public viewer, so pixie_image's code and every
+  library changes it uses and Zig upgrades). Changing `web/viewer.html`, freenet.js,
+  src/views.zig, src/reactions.zig or src/memory.zig changes the pinned public viewer, so pixie_image's code and every
   new public key. So does Pixie's id (another signing key, or another web container
   build): pixie_image built with someone else's key has a different code hash.
   Old links keep working.
@@ -542,6 +638,27 @@ the image's page. "Export list" includes album seeds (marked private).
   2048 px / 1280 px / full on a 3000×1000 image; Escape keeps the earlier crop;
   Reset; "Keep the original file" disables the tools and drops edits; an edited
   image keeps its edits in the queue. Not in Safari or on a touch screen.
+- **Reactions (PX-07, 2026-11-06):** `zig build test` (reactions.zig: canonical
+  states, unknown reactions refused, any merge order gives the same state, the
+  per-reaction cap keeps the lowest tokens without crowding out other reactions,
+  bad deltas, sync); its Wasm passes the ABI check. `nodetests/test_px07_reactions.py`
+  on two real nodes: A reacts on its own image (counted once per visit), B sees it
+  and reacts, both see ❤️ 2 and 🔥 1 after reloading; no reactions on an encrypted
+  image. Found there: the viewer's start-up code reached `let connection` before
+  its line ran (a temporal dead zone), and the catch hid it, so neither views nor
+  reactions showed; the declarations now come first. The look checked in
+  screenshots, light and dark. Not in Safari.
+- **Undo, memory, reactions off (2026-11-06):** `zig build test`: reactions.zig v2
+  (give and take back, an undo arriving first, every rotation and the reverse of a
+  mixed set of updates giving the same state, the cap with undos in any order,
+  bad deltas, sync); memory.zig (a view once, one secret per reaction, forget,
+  records kept apart per page, bad requests, non-page senders refused); image.zig
+  (`"reactions":false` renders `REACTIONS_ON = false`, page and flag must agree).
+  `nodetests/test_px07_reactions.py` on two real nodes: a reload counts no second
+  view and keeps the reaction as the node's own, counted once; taking it back and
+  giving it again; B takes one back; both see the total; "Reactions" off gives no
+  bar; none on encrypted images. A filled-in viewer's scripts parse in jsc. Not in
+  Safari.
 - **Node tests (2026-11-06):** `nodetests/run.sh` runs the acceptance checks of
   PX-03, PX-01 and PX-02 on real Freenet nodes (freenet-bin 0.2.155 from the app)
   on loopback, a gateway with node A and node B, Pixie built with a test key and
@@ -549,7 +666,9 @@ the image's page. "Export list" includes album seeds (marked private).
   ERROR lines. With PX-04 (5 more: a captioned public image on the other node,
   markup as text, the default alt, an encrypted caption, queue captions in an
   encrypted album's lightbox, a too-long caption refused) 18, and with PX-06
-  (6 more) 24, all passing. Covered: 5 files at once with one not an image, links and list
+  (6 more) 24, with PX-07's reactions 28, and with undo, memory and reactions
+  off 30, and with the remembered switches (`nodetests/test_settings.py`, checked in
+  new tabs so the browser's own form restore can't fake it) 31, all passing. Covered: 5 files at once with one not an image, links and list
   entries, images opening, Copy all links, one image as before; keeping an image
   shared from the other node (through the shell, with the prompt), already kept,
   your own, a non-image key refused; a public album seen on the other node, a
@@ -636,7 +755,9 @@ the image's page. "Export list" includes album seeds (marked private).
 
 ## Not done yet / ideas
 
-- Always-on pinning via a delegate (needs delegate outbound requests in freenet-zig).
+- Hosting that lasts while Pixie is closed: freenet-core lets a delegate subscribe
+  (durable, no TTL); freenet-zig doesn't support delegate outbound messages yet.
+  tasks/PX-10-hosting-without-pixie-open.md.
 - River integration (README "For other apps").
 - Upload progress / longer timeouts.
 

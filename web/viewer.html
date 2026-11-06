@@ -37,6 +37,21 @@
   .chips li.kind { color: var(--logo); border-color: color-mix(in srgb, var(--logo) 35%, var(--line)); background: color-mix(in srgb, var(--logo) 9%, transparent); }
   .chips svg { width: .95rem; height: .95rem; }
 
+  /* reactions (PX-07) */
+  .reactions { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; }
+  .reaction { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .7rem; border-radius: 999px; border: 1px solid var(--line);
+              background: color-mix(in srgb, Canvas 80%, transparent); color: var(--muted); font-size: .85rem; font-weight: 650;
+              font-variant-numeric: tabular-nums; transition: transform .12s ease, border-color .15s, background .15s; }
+  .reaction .e { font-size: 1.1rem; line-height: 1; }
+  .reaction .n:empty { display: none; } /* no count yet: the emoji alone, centred */
+  .reaction:hover { border-color: var(--logo); background: color-mix(in srgb, var(--logo) 8%, transparent); }
+  .reaction:active { transform: scale(.94); }
+  .reaction[aria-pressed="true"] { color: var(--logo); border-color: color-mix(in srgb, var(--logo) 55%, var(--line));
+                                   background: color-mix(in srgb, var(--logo) 13%, transparent); }
+  .reaction[aria-busy="true"] { opacity: .7; }
+  .reaction[aria-pressed="true"] .e { animation: pop .35s ease; }
+  @keyframes pop { 50% { transform: scale(1.35); } }
+
   /* sharing */
   .share-row { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; width: 100%; }
   .share { display: flex; align-items: center; gap: .5rem; flex: 1 1 24rem; max-width: 36rem; padding: .35rem .35rem .35rem .85rem; border-radius: 999px;
@@ -53,12 +68,11 @@
   .pill:hover { border-color: var(--logo); background: color-mix(in srgb, var(--logo) 8%, transparent); }
   .pill svg { width: 1rem; height: 1rem; }
   #keep { display: contents; } /* its link lines up with the other pills */
-  #keep-link:hover { color: #e0457b; border-color: #e0457b; background: color-mix(in srgb, #e0457b 8%, transparent); }
 
   footer { display: flex; justify-content: center; padding-top: .4rem; }
   #pixie svg { width: 1.15rem; height: 1.15rem; }
-  @media (prefers-color-scheme: dark) { .brand, .chips li.kind { color: var(--logo-soft); } }
-  @media (prefers-reduced-motion: reduce) { .frame { transition: none; } }
+  @media (prefers-color-scheme: dark) { .brand, .chips li.kind, .reaction[aria-pressed="true"] { color: var(--logo-soft); } }
+  @media (prefers-reduced-motion: reduce) { .frame, .reaction { transition: none; } .reaction[aria-pressed="true"] .e { animation: none; } }
 </style>
 </head>
 <body>
@@ -70,11 +84,12 @@
     <ul class="chips">
       <li>{{width}} × {{height}}</li><li>{{size}}</li><li class="kind">{{kind}}</li><li id="views" hidden></li>
     </ul>
+    <div class="reactions" id="reactions" role="group" aria-label="Reactions" hidden></div>
     <div class="share-row" id="links" hidden>
       <div class="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg><input id="page" readonly aria-label="Page link"><button class="primary" data-copy="page"><span>Copy link</span></button></div>
       <input id="raw" readonly hidden>
       <button class="pill" data-copy="raw" title="The image file itself, for embedding"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="9" cy="9" r="1.8"/><path d="m20.5 15-5-5-11 10.5"/></svg><span>Copy raw link</span></button>
-      <span id="keep" hidden><a class="pill" id="keep-link" title="Your node keeps hosting it while your Pixie is open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span>Keep on your node</span></a></span>
+      <span id="keep" hidden><a class="pill" id="keep-link" title="Adds it to your list in Pixie. While Pixie is open, your node holds on to it ahead of other images"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h10a1 1 0 0 1 1 1V21l-6-4-6 4V4.5a1 1 0 0 1 1-1z"/></svg><span>Save to your Pixie</span></a></span>
     </div>
   </div>
   <footer><a class="pill" id="pixie" href="/v1/contract/web/{{pixie_app}}/"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg>Share your own images with Pixie</a></footer>
@@ -82,7 +97,7 @@
 <script src="pixie:freenet.js"></script>
 <script>
 "use strict";
-const { blake3, concatBytes, hexToBytes, base58Decode } = FreenetClient.util;
+const { blake3, concatBytes, hexToBytes, bytesToHex, base58Decode } = FreenetClient.util;
 
 // Links to Freenet web apps (other apps, or another file of this one): the node's
 // shell runs this page in a sandboxed frame without top-level navigation, and a
@@ -158,7 +173,72 @@ async function pixieCopy(text, cut = text.slice(0, PIXIE_CLIPBOARD_MAX)) {
 
 const VIEWS_CODE = "{{views_code}}"; // code hash of the pixie_views contract (filled in at build time)
 const MAX_VIEWS = 10000;             // max_tokens in src/views.zig
+const REACTIONS_CODE = "{{reactions_code}}"; // code hash of the pixie_reactions contract (filled in at build time)
+const REACTIONS_ON = {{reactions}};  // false if the image's owner turned reactions off (from its metadata)
+const REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🔥"]; // kinds 0 to 5 in src/reactions.zig (`kinds`)
+const MAX_REACTIONS = 1000;          // max_per_kind in src/reactions.zig
+// The pixie_memory delegate (src/memory.zig): its Wasm (base64) and code hash, filled in at build time.
+const MEMORY_WASM = "{{memory_wasm}}";
+const MEMORY_CODE = "{{memory_code}}";
 const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>';
+
+// Declared before the start-up code below runs (it reaches them synchronously).
+
+// One connection to the node for the counter, the reactions and the memory, kept
+// open so a reaction can be sent later (nothing is subscribed to).
+let connection = null;
+function connect() {
+  connection ??= FreenetClient.connect({ reconnect: false }).catch((err) => { connection = null; throw err; });
+  return connection;
+}
+
+/** The contract at BLAKE3(code hash || this image's id). */
+async function perImage(code, imageKey) {
+  return (await connect()).contractAt(blake3(concatBytes(hexToBytes(code), base58Decode(imageKey))), code);
+}
+
+// This node's memory of this image (src/memory.zig): whether it counted a view,
+// and the secret of each reaction it gave. This page can't store anything itself
+// (the shell's frame has no storage), so it registers the delegate it carries on
+// the node and asks it; the node tells the delegate which page is asking, so it
+// only ever sees this image's record. Without it (a node that refuses it), the
+// page still works, remembering only for this visit.
+let memoryHandle = null;
+let recalled = null;
+const mine = new Map();       // reaction -> its secret, for this node's own reactions
+const takenBack = new Set();  // tokens (hex) this visit took back, until the network shows it
+const busy = new Set();       // reactions being sent
+let network = { counts: REACTIONS.map(() => 0), active: new Set(), undone: new Set() };
+let reactionsContract = null;
+
+function memory() {
+  memoryHandle ??= (async () => {
+    if (!/^[0-9a-f]{64}$/.test(MEMORY_CODE)) throw new Error("this page has no memory delegate");
+    const client = await connect();
+    FreenetClient.embedded.pixie_memory = { wasm: MEMORY_WASM, codeHash: MEMORY_CODE, parameters: "",
+                                            key: bytesToHex(blake3(hexToBytes(MEMORY_CODE))) }; // BLAKE3(code hash || no parameters)
+    return client.delegate("pixie_memory");
+  })();
+  return memoryHandle;
+}
+
+async function remember(text) {
+  return (await (await memory()).sendText(text))[0] ?? "";
+}
+
+/** What this node remembers about this image: { viewed, secrets }, or null without the memory. */
+function recall() {
+  recalled ??= remember("get").then((reply) => {
+    const [viewed, ...items] = reply.split(" ");
+    const secrets = new Map();
+    for (const item of items) {
+      const m = /^(\d):([0-9a-f]{32})$/.exec(item);
+      if (m && Number(m[1]) < REACTIONS.length) secrets.set(Number(m[1]), hexToBytes(m[2]));
+    }
+    return { viewed: viewed === "1", secrets };
+  }).catch(() => null);
+  return recalled;
+}
 
 (function () {
   const p = location.pathname.split("/");
@@ -167,7 +247,7 @@ const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-w
   document.getElementById("page").value = base;
   document.getElementById("raw").value = base + "{{file}}";
   document.getElementById("links").hidden = false;
-  // Your Pixie asks first, then keeps this image in your list and hosts it.
+  // Your Pixie asks first, then saves this image in your list.
   if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(p[4])) {
     document.getElementById("keep-link").href = document.getElementById("pixie").getAttribute("href") + "#keep=" + p[4];
     document.getElementById("keep").hidden = false;
@@ -183,31 +263,171 @@ const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-w
       setTimeout(() => { label.textContent = text; }, 1600);
     };
   }
-  countView(p[4]).catch(() => {}); // the counter is a nice-to-have; never break the page over it
+  // The counter and the reactions are nice-to-haves: never break the page over them.
+  countView(p[4]).catch(() => {});
+  loadReactions(p[4]).catch(() => {});
 })();
 
 // One view = one random 8-byte token added to this image's counter
-// (contract id = BLAKE3(views code hash || this image's id)). The token says
-// nothing about who viewed. The count is read once, not subscribed to: a
-// subscription outlives the page on the node, so every reload would leave a
-// dead subscriber behind ("Failed to send update notification" in the log).
+// (contract id = BLAKE3(views code hash || this image's id)), once per node: the
+// memory says whether this node counted it already. The token says nothing
+// about who viewed. The count is read, not subscribed to: a subscription
+// outlives the page on the node ("Failed to send update notification" in the log).
 async function countView(imageKey) {
   if (!/^[0-9a-f]{64}$/.test(VIEWS_CODE)) return;
-  const client = await FreenetClient.connect({ reconnect: false });
-  try {
-    const counter = client.contractAt(blake3(concatBytes(hexToBytes(VIEWS_CODE), base58Decode(imageKey))), VIEWS_CODE);
-    if ((await counter.get()) === null) return; // this image has no counter
+  const counter = await perImage(VIEWS_CODE, imageKey);
+  if ((await counter.get()) === null) return; // this image has no counter
+  const mem = await recall();
+  if (!mem?.viewed) {
     await counter.update(crypto.getRandomValues(new Uint8Array(8)));
-    const state = await counter.get();
-    if (!state) return;
-    const n = Math.max(0, Math.floor((state.length - 8) / 8));
-    const el = document.getElementById("views");
-    el.innerHTML = EYE; // a constant icon; the count goes in as text
-    el.append(`${n >= MAX_VIEWS ? `${MAX_VIEWS.toLocaleString()}+` : n.toLocaleString()} ${n === 1 ? "view" : "views"}`);
-    el.hidden = false;
-  } finally {
-    client.close(); // nothing else to do on the network
+    if (mem) remember("viewed").catch(() => {});
   }
+  const state = await counter.get();
+  if (!state) return;
+  const n = Math.max(0, Math.floor((state.length - 8) / 8));
+  const el = document.getElementById("views");
+  el.innerHTML = EYE; // a constant icon; the count goes in as text
+  el.append(`${n >= MAX_VIEWS ? `${MAX_VIEWS.toLocaleString()}+` : n.toLocaleString()} ${n === 1 ? "view" : "views"}`);
+  el.hidden = false;
+}
+
+// Reactions (src/reactions.zig): a reaction is a random 16-byte secret whose
+// first byte is the reaction; the contract counts its token (that byte and the
+// first 7 bytes of BLAKE3(secret)), and publishing the secret takes it back. The
+// secret stays in this node's memory, so the reaction can be taken back later
+// and isn't given twice.
+
+/** A secret's token: its reaction, then the first 7 bytes of BLAKE3(secret). */
+function tokenOf(secret) {
+  return concatBytes(Uint8Array.of(secret[0]), blake3(secret).subarray(0, 7));
+}
+
+function u32(n) {
+  const b = new Uint8Array(4);
+  new DataView(b.buffer).setUint32(0, n);
+  return b;
+}
+
+/** A state ("PXREACT2" | u32 n | n tokens | secrets) -> counts, and the tokens counted and taken back. */
+function parseReactions(state) {
+  const counts = REACTIONS.map(() => 0), active = new Set(), undone = new Set();
+  if (state.length < 12) return { counts, active, undone };
+  const n = new DataView(state.buffer, state.byteOffset, state.byteLength).getUint32(8);
+  for (let p = 12 + 8 * n; p + 16 <= state.length; p += 16) undone.add(bytesToHex(tokenOf(state.subarray(p, p + 16))));
+  for (let i = 0; i < n && 20 + 8 * i <= state.length; i++) {
+    const token = bytesToHex(state.subarray(12 + 8 * i, 20 + 8 * i));
+    if (undone.has(token)) continue;
+    active.add(token);
+    if (state[12 + 8 * i] < counts.length) counts[state[12 + 8 * i]]++;
+  }
+  return { counts, active, undone };
+}
+
+async function loadReactions(imageKey) {
+  if (!REACTIONS_ON || !/^[0-9a-f]{64}$/.test(REACTIONS_CODE)) return;
+  reactionsContract = await perImage(REACTIONS_CODE, imageKey);
+  const state = await reactionsContract.get();
+  if (state === null) return; // an image without reactions
+  network = parseReactions(state);
+  // What this node gave before. Taken back already (from another tab): forget it.
+  // Given, but it never reached the network: send it again.
+  for (const [kind, secret] of (await recall())?.secrets ?? []) {
+    const token = bytesToHex(tokenOf(secret));
+    if (network.undone.has(token)) { remember(`forget ${kind}`).catch(() => {}); continue; }
+    mine.set(kind, secret);
+    if (!network.active.has(token)) reactionsContract.update(concatBytes(u32(1), tokenOf(secret))).catch(() => {});
+  }
+  const bar = document.getElementById("reactions");
+  bar.replaceChildren(...REACTIONS.map((emoji, kind) => {
+    const b = document.createElement("button");
+    b.className = "reaction";
+    const e = document.createElement("span");
+    e.className = "e";
+    e.textContent = emoji;
+    e.setAttribute("aria-hidden", "true");
+    const n = document.createElement("span");
+    n.className = "n";
+    b.append(e, n);
+    b.onclick = () => toggle(kind);
+    return b;
+  }));
+  renderReactions();
+  bar.hidden = false;
+}
+
+/** The count to show: the network's, corrected for what this node sent that hasn't arrived yet. */
+function shownCount(kind) {
+  let n = network.counts[kind];
+  const s = mine.get(kind);
+  if (s && !network.active.has(bytesToHex(tokenOf(s)))) n++;
+  for (const token of takenBack) if (parseInt(token.slice(0, 2), 16) === kind && network.active.has(token)) n--;
+  return Math.max(0, n);
+}
+
+function renderReactions() {
+  [...document.getElementById("reactions").children].forEach((b, kind) => {
+    const n = shownCount(kind);
+    const text = n >= MAX_REACTIONS ? `${MAX_REACTIONS.toLocaleString()}+` : n ? n.toLocaleString() : "";
+    const yours = mine.has(kind);
+    b.querySelector(".n").textContent = text;
+    b.setAttribute("aria-pressed", String(yours));
+    b.setAttribute("aria-busy", String(busy.has(kind)));
+    b.setAttribute("aria-label", `${REACTIONS[kind]} ${text || "0"}${yours ? ", yours included" : ""}`);
+    b.title = yours ? "Your reaction: click to take it back" : `React with ${REACTIONS[kind]}`;
+  });
+}
+
+/** Gives the reaction, or takes it back if it's this node's. */
+async function toggle(kind) {
+  if (busy.has(kind) || !reactionsContract) return;
+  busy.add(kind);
+  try {
+    await (mine.has(kind) ? takeBack(kind) : give(kind));
+    const state = await reactionsContract.get();
+    if (state) network = parseReactions(state);
+  } catch {
+    // not sent: shown as before, and it can be tried again
+  } finally {
+    busy.delete(kind);
+    renderReactions();
+  }
+}
+
+async function give(kind) {
+  let secret = crypto.getRandomValues(new Uint8Array(16));
+  secret[0] = kind;
+  const mem = await recall();
+  if (mem) {
+    // Kept before it's sent, so it can be taken back later. If this node gave
+    // this reaction already (another tab), that one is used.
+    const m = /^(?:ok|had) ([0-9a-f]{32})$/.exec(await remember(`react ${kind} ${bytesToHex(secret)}`).catch(() => ""));
+    if (m) secret = hexToBytes(m[1]);
+  }
+  mine.set(kind, secret);
+  renderReactions();
+  try {
+    await reactionsContract.update(concatBytes(u32(1), tokenOf(secret)));
+  } catch (err) {
+    mine.delete(kind);
+    if (mem) remember(`forget ${kind}`).catch(() => {});
+    throw err;
+  }
+}
+
+async function takeBack(kind) {
+  const secret = mine.get(kind);
+  const token = bytesToHex(tokenOf(secret));
+  mine.delete(kind);
+  takenBack.add(token);
+  renderReactions();
+  try {
+    await reactionsContract.update(concatBytes(u32(0), secret)); // the secret: only its owner has it
+  } catch (err) {
+    mine.set(kind, secret);
+    takenBack.delete(token);
+    throw err;
+  }
+  if (await recall()) remember(`forget ${kind}`).catch(() => {});
 }
 </script>
 </body>

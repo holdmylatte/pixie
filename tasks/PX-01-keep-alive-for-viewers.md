@@ -85,3 +85,14 @@ to `previous pixie_image <hash> 1.1.0 (e8d16b4)`.
   already changes pixie_image, to change the keys only once.
 - A subscription only keeps an image alive while Pixie is open. Always-on
   hosting needs delegate-side requests (AGENTS.md, "Not done yet").
+
+## Renamed (2026-11-06)
+
+"Keep on your node" became **Save to your Pixie** (the prompt: "Save this
+image", "Save it"; the list label: "Saved"), because the node already keeps a copy
+of any image it opens: freenet-core has no separate cache, it hosts what it GETs
+until it runs over its space budget (AGENTS.md, Gotchas, "How a node keeps
+contracts"). What saving adds is the list entry, and while Pixie is open a
+subscription that puts the image last in line for eviction (not a pin). The code
+keeps its names (`#keep=`, `checkKeep`, `"k":1`), so saved entries and links
+from earlier builds still work. Hosting that lasts while Pixie is closed: PX-10.

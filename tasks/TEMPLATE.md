@@ -1,7 +1,7 @@
 # PX-XX: Title
 
 - **Status:** open | in progress | blocked | done
-- **Priority:** P0 (before the next release) | P1 (important) | P2 (later)
+- **Priority:** P0 (before the next release) | P1 (important) | P2 (later) | P3 (parked)
 - **Area:** contracts | viewers | uploads delegate | page | tooling | docs
 - **Effort:** S (hours) | M (a day or two) | L (several days)
 - **Depends on:** PX-YY, or nothing

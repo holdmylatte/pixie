@@ -41,6 +41,11 @@
   #drop p { margin: .25rem 0; }
   .hint { color: var(--muted); font-size: .875rem; }
   .options { display: grid; gap: .5rem; }
+  /* Until the saved switch states are in (loadSettings): kept invisible but in place,
+     so nothing jumps or slides; then they appear at once. */
+  .settling { visibility: hidden; opacity: 0; }
+  .settling .switch, .settling .switch::before { transition: none; }
+  .options, #drop-hint { transition: opacity .15s ease; }
   .opt { display: flex; gap: .75rem; align-items: flex-start; font-size: .9rem; cursor: pointer; }
   /* switches, in the logo's colors (assets/logo.svg) */
   .switch { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 2.5rem; height: 1.45rem; margin: 0;
@@ -258,27 +263,29 @@
   </header>
 
   <section id="keep" class="card" hidden aria-live="polite">
-    <h2 id="keep-heading">Keep this image</h2>
-    <a id="keep-open" hidden><img id="keep-img" alt="The image you were asked to keep"></a>
+    <h2 id="keep-heading">Save this image</h2>
+    <a id="keep-open" hidden><img id="keep-img" alt="The image you were asked to save"></a>
     <p id="keep-meta" class="hint" hidden></p>
     <p id="keep-text"></p>
     <div class="row">
-      <button id="keep-yes" class="primary" hidden>Keep it</button>
+      <button id="keep-yes" class="primary" hidden>Save it</button>
       <button id="keep-no">No thanks</button>
     </div>
   </section>
 
   <section id="drop" tabindex="0" role="button" aria-label="Choose images">
     <p><strong>Drop images here</strong>, paste them, or click to choose</p>
-    <p class="hint" id="drop-hint"></p>
+    <p class="hint settling" id="drop-hint"></p>
     <input type="file" id="file" accept="image/*" multiple hidden>
   </section>
 
-  <div class="options">
+  <div class="options settling">
     <label class="opt"><input type="checkbox" class="switch" role="switch" id="encrypt">
       <span><strong>Encrypt.</strong> Only people with the link can see the image. No raw image link, no view counter.</span></label>
     <label class="opt"><input type="checkbox" class="switch" role="switch" id="original">
       <span>Keep the original file. No compression, and any metadata in the file (such as location) is shared too.</span></label>
+    <label class="opt" id="reactions-opt"><input type="checkbox" class="switch" role="switch" id="reactions" checked>
+      <span><strong>Reactions.</strong> People who open the image can react to it. Fixed once it's shared.</span></label>
   </div>
 
   <section id="preview" class="card" hidden>
@@ -565,15 +572,17 @@ function pixieFill(template, vars) {
  * `viewer`: the viewer template. pixie_image accepts only this page with these
  * values (its `renderViewer`), so the fill must match it byte for byte.
  */
-function pixiePack({ bytes, mime, width, height, caption = "", viewer }) {
+function pixiePack({ bytes, mime, width, height, caption = "", reactions = true, viewer }) {
   const ext = PIXIE_FORMATS[mime];
   if (!ext) throw new Error(`Pixie can't store ${mime} images`);
   if (bytes.length === 0 || bytes.length > PIXIE_MAX_IMAGE) throw new Error(`images must be 1 byte to ${pixieSize(PIXIE_MAX_IMAGE)}`);
   if (!pixieCaptionOk(caption)) throw new Error("the caption is too long or has control characters");
   const meta = { pixie: 1, file: `image.${ext}`, mime, width, height, size: bytes.length }; // field order as in image.zig
   if (caption) meta.caption = caption; // optional: images without one stay as before
+  if (!reactions) meta.reactions = false; // the owner turned reactions off (PX-07); absent means on
   const page = pixieFill(viewer, { file: meta.file, width, height, size: pixieSize(bytes.length), kind: ext.toUpperCase(),
-                                   caption: pixieHtml(caption), alt: caption ? pixieHtml(caption) : PIXIE_DEFAULT_ALT });
+                                   caption: pixieHtml(caption), alt: caption ? pixieHtml(caption) : PIXIE_DEFAULT_ALT,
+                                   reactions: String(!!reactions) });
   const enc = new TextEncoder();
   const pageBytes = enc.encode(page);
   if (pageBytes.length > PIXIE_MAX_PAGE) throw new Error("the viewer page is too large");
@@ -825,6 +834,7 @@ const MAX_SIDE = 16384;      // max_side in src/image.zig
 const MAX_INFO = 512;        // max_info in src/uploads.zig
 const PIXIE_SECRET = /^[A-Za-z0-9_-]{43}$/;
 const VIEWS_EMPTY = new TextEncoder().encode("PXVIEWS1"); // a counter with no views
+const REACTIONS_EMPTY = new Uint8Array([...new TextEncoder().encode("PXREACT2"), 0, 0, 0, 0]); // no reactions yet (src/reactions.zig `empty`)
 
 // { viewer, sealed, sealed_blake3, views_code }, from tools/gen_page.zig. Both
 // viewers are pinned: pixie_sealed accepts no other index.html than `sealed`,
@@ -911,6 +921,7 @@ const viewsLabel = (n) => `${n >= MAX_VIEWS ? `${MAX_VIEWS.toLocaleString()}+` :
 let client = null;
 let uploads = null;     // the "uploads" delegate, if the node accepted it
 let albums = null;      // the "albums" delegate (album keys), if the node accepted it
+let settings = null;    // the "settings" delegate (the switches, src/settings.zig), if the node accepted it
 let singleFile = null;  // the one image chosen and not shared yet (the batch takes it over)
 let prepared = null;    // { bytes, mime, width, height, bitmap, view, note }
 let generation = 0;     // bumped per chosen file, so a slow prepare() can't overwrite a newer one
@@ -1335,11 +1346,11 @@ async function hasUpload(key) {
 const isUncertain = (err) => /timed out|connection closed/i.test(err?.message ?? "");
 
 /**
- * Uploads one prepared image ({ bytes, mime, width, height, caption }) and saves it to
+ * Uploads one prepared image ({ bytes, mime, width, height, caption, reactions }) and saves it to
  * Pixie's list. Returns { key, file, secret, saved, confirmed, width, height }; throws if the
  * node refused it. Used for one image (share) and for each one of a batch.
  */
-async function shareImage({ bytes, mime, width, height, caption = "" }, encrypt) {
+async function shareImage({ bytes, mime, width, height, caption = "", reactions = true }, encrypt) {
   let image, state, secret = null, file = null;
   if (encrypt) {
     // pixie_sealed only accepts the pinned viewer; catch a mismatch here with a clear message.
@@ -1352,10 +1363,11 @@ async function shareImage({ bytes, mime, width, height, caption = "" }, encrypt)
     secret = sealed.secret;
   } else {
     // The public viewer finds its counter by this code hash; catch a build mismatch here.
-    if (TEMPLATES.views_code !== FreenetClient.contracts.pixie_views.codeHash) {
-      throw new Error("this page's image viewer was built for another view counter (rebuild Pixie)");
+    if (TEMPLATES.views_code !== FreenetClient.contracts.pixie_views.codeHash
+        || TEMPLATES.reactions_code !== FreenetClient.contracts.pixie_reactions?.codeHash) {
+      throw new Error("this page's image viewer was built for another view counter or reactions contract (rebuild Pixie)");
     }
-    const packed = pixiePack({ bytes, mime, width, height, caption, viewer: TEMPLATES.viewer });
+    const packed = pixiePack({ bytes, mime, width, height, caption, reactions, viewer: TEMPLATES.viewer });
     image = client.contract("pixie_image", blake3(packed.state));
     state = packed.state;
     file = packed.meta.file;
@@ -1385,9 +1397,14 @@ async function shareImage({ bytes, mime, width, height, caption = "" }, encrypt)
   if (confirmed) {
     if (saved) await saveUpload(key, secret, info);
     if (!encrypt) {
-      // The view counter: one pixie_views instance per image (parameters = the image's id).
-      try { await client.contract("pixie_views", image.id).put(VIEWS_EMPTY); }
-      catch (err) { console.warn("pixie: couldn't create the view counter:", err.message); }
+      // The view counter and the reactions (PX-07): one pixie_views and one
+      // pixie_reactions instance per image (parameters = the image's id).
+      await Promise.all([
+        client.contract("pixie_views", image.id).put(VIEWS_EMPTY)
+          .catch((err) => console.warn("pixie: couldn't create the view counter:", err.message)),
+        reactions && client.contract("pixie_reactions", image.id).put(REACTIONS_EMPTY)
+          .catch((err) => console.warn("pixie: couldn't create the reactions:", err.message)),
+      ]);
     }
   }
   return { key, file, secret, saved, confirmed, width, height, caption };
@@ -1408,7 +1425,7 @@ async function share() {
   const { bytes, mime } = prepared;
   try {
     setStatus(`${encrypt ? "Encrypting and sharing" : "Sharing"} ${pixieSize(bytes.length)}…`);
-    const done = await shareImage({ ...prepared, caption: pixieCaption($("caption").value) }, encrypt);
+    const done = await shareImage({ ...prepared, caption: pixieCaption($("caption").value), reactions: $("reactions").checked }, encrypt);
     showResult({ ...done, preview: encrypt ? URL.createObjectURL(new Blob([bytes], { type: mime })) : null });
     if (gen === generation) { $("preview").hidden = true; singleFile = null; dropSingle(); $("caption").value = ""; markCaption($("caption")); }
     setStatus(done.confirmed ? "Shared." : "Your node hasn't confirmed the upload yet; it may still be finishing.", !done.confirmed);
@@ -1667,7 +1684,7 @@ function shareBatch() {
 
 async function runBatch() {
   if (batchRun || !client) { renderBatch(); return; }
-  batchRun = { encrypt: $("encrypt").checked };
+  batchRun = { encrypt: $("encrypt").checked, reactions: $("reactions").checked };
   sharing = true;
   renderBatch();
   try {
@@ -1752,7 +1769,7 @@ async function shareRow(row, encrypt) {
   renderBatch();
   setStatus(`${encrypt ? "Encrypting and sharing" : "Sharing"} ${done + 1} of ${ran.length} (${pixieSize(row.item.bytes.length)})…`);
   try {
-    row.result = await shareImage({ ...row.item, caption: pixieCaption(row.caption.value) }, encrypt);
+    row.result = await shareImage({ ...row.item, caption: pixieCaption(row.caption.value), reactions: batchRun.reactions }, encrypt);
     row.state = "shared";
     row.item = null; // the bytes aren't needed any more
   } catch (err) {
@@ -2033,7 +2050,7 @@ async function refreshUploads() {
     const sub = document.createElement("div");
     sub.className = "sub";
     const date = document.createElement("span");
-    date.textContent = [info.k ? "Kept" : "", info.t ? new Date(info.t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "",
+    date.textContent = [info.k ? "Saved" : "", info.t ? new Date(info.t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "",
                         info.p ? "upload not confirmed" : ""].filter(Boolean).join(" · ");
     const views = document.createElement("span");
     sub.append(date, views);
@@ -2143,13 +2160,13 @@ async function checkKeep() {
   const gen = ++keepGen;
   const params = new URLSearchParams(location.hash.slice(1));
   if (params.has("open")) return checkOpen(gen, params.get("open"), params.get("k"));
-  $("keep-heading").textContent = "Keep this image";
+  $("keep-heading").textContent = "Save this image";
   const key = params.get("keep");
   if (key === null) { $("keep").hidden = true; return; }
   if (!PIXIE_KEY.test(key)) return showKeep({ text: "This link doesn't hold a valid image key.", error: true });
   if (!keepStarted) return showKeep({ text: "Connecting to your Freenet node…" });
-  if (!client) return showKeep({ text: "Pixie can't reach your Freenet node, so it can't keep this image.", error: true });
-  if (!uploads) return showKeep({ text: "Your list isn't available, so Pixie can't keep this image.", error: true });
+  if (!client) return showKeep({ text: "Pixie can't reach your Freenet node, so it can't save this image.", error: true });
+  if (!uploads) return showKeep({ text: "Your list isn't available, so Pixie can't save this image.", error: true });
   showKeep({ text: "Fetching the image…" });
   const image = client.contractAt(key);
   let state, known;
@@ -2166,17 +2183,18 @@ async function checkKeep() {
   // images made by earlier test builds (release/hashes.txt has released ones only).
   if (known) {
     return showKeep({ key, info: imageInfo(state) ?? (known.info.f ? known.info : null), text: known.info.k
-      ? "Already kept: your node hosts this image while Pixie is open."
-      : "This is one of your own images: your node already hosts it while Pixie is open." });
+      ? "Already saved: it's in your list."
+      : "This is one of your own images: it's already in your list." });
   }
   const info = keptInfo(key, state);
   if (!info) {
     const code = image.codeHash ? ` (its contract code is ${bytesToHex(image.codeHash).slice(0, 16)}…)` : "";
-    return showKeep({ text: `This isn't a public Pixie image this version of Pixie knows${code}, so Pixie won't keep it. (Encrypted images can't be kept yet.)`, error: true });
+    return showKeep({ text: `This isn't a public Pixie image this version of Pixie knows${code}, so Pixie won't save it. (Encrypted images can't be saved this way yet.)`, error: true });
   }
   showKeep({ key, info, ask: true,
-    text: "Keep this image on your node? It will host it whenever Pixie is open, which helps it stay on Freenet. "
-        + "It's added to your list as “Kept”; “Forget” stops that." });
+    text: "Save this image to your Pixie? It goes in your list as “Saved”. Your node already has a copy from "
+        + "opening it; while Pixie is open it also subscribes to it, so it's among the last images your node "
+        + "lets go when it runs short of space. That helps it stay on Freenet. “Forget” removes it." });
 }
 
 async function keepIt(key, info) {
@@ -2186,7 +2204,7 @@ async function keepIt(key, info) {
   }
   client.contractAt(key).subscribe(() => {}).catch(() => {}); // host it from now on
   forgetKeepLink();
-  showKeep({ key, info, text: "Kept. Your node hosts this image while Pixie is open." });
+  showKeep({ key, info, text: "Saved. It's in your list, and while Pixie is open your node holds on to it ahead of other images." });
   await refreshUploadsNoting();
 }
 
@@ -2724,6 +2742,49 @@ function updateDropHint() {
     : "Compressed to WebP by default (longest side up to 2048 px, about 1 MB; GIFs stay animated). Location, camera data and other metadata is removed.";
 }
 updateDropHint();
+$("reactions-opt").hidden = $("encrypt").checked; // a browser may restore the switches on reload
+
+// The switches stay as the user left them: saved in the "settings" delegate on
+// their node (the page has no storage of its own), read back once it's connected.
+const SAVED_SWITCHES = { e: "encrypt", o: "original", r: "reactions" };
+const switchesTouched = new Set(); // changed on this visit before the saved ones arrived: those win
+
+/** Shows the switches (and the drop hint) once their saved states are in, or the node didn't answer. */
+let switchesShown = false;
+function showSwitches() {
+  if (switchesShown) return;
+  switchesShown = true;
+  // A frame later, so the states set with transitions off are drawn before they're back on.
+  requestAnimationFrame(() => { for (const el of document.querySelectorAll(".settling")) el.classList.remove("settling"); });
+}
+setTimeout(showSwitches, 2500); // a slow or missing node: show them as they are
+
+async function loadSettings() {
+  try {
+    settings = await client.delegate("settings");
+    const [text] = await settings.sendText("get");
+    const saved = text ? JSON.parse(text) : {};
+    for (const [k, id] of Object.entries(SAVED_SWITCHES)) {
+      if ((saved[k] !== 0 && saved[k] !== 1) || switchesTouched.has(id) || $(id).checked === !!saved[k]) continue;
+      $(id).checked = !!saved[k];
+      $(id).onchange?.(); // what a click would do (the label, the hints), without saving again
+    }
+  } catch (err) {
+    console.warn("pixie: the settings aren't available:", err.message);
+  } finally {
+    showSwitches();
+  }
+}
+
+function saveSettings() {
+  if (!settings) return;
+  const values = Object.fromEntries(Object.entries(SAVED_SWITCHES).map(([k, id]) => [k, $(id).checked ? 1 : 0]));
+  settings.sendText(`set ${JSON.stringify(values)}`).catch((err) => console.warn("pixie: couldn't save the settings:", err.message));
+}
+
+for (const id of Object.values(SAVED_SWITCHES)) {
+  $(id).addEventListener("change", () => { switchesTouched.add(id); saveSettings(); });
+}
 $("original").onchange = () => {
   updateDropHint();
   if (batch.length) reprepareBatch();
@@ -2732,7 +2793,11 @@ $("original").onchange = () => {
     prepareSingle();
   }
 };
-$("encrypt").onchange = () => { $("upload").textContent = $("encrypt").checked ? "Encrypt and share" : "Share on Freenet"; renderBatch(); };
+$("encrypt").onchange = () => {
+  $("upload").textContent = $("encrypt").checked ? "Encrypt and share" : "Share on Freenet";
+  $("reactions-opt").hidden = $("encrypt").checked; // encrypted images have no reactions
+  renderBatch();
+};
 $("upload").onclick = share;
 $("caption").oninput = () => markCaption($("caption"));
 $("caption").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && !$("upload").disabled) { e.preventDefault(); share(); } };
@@ -2778,10 +2843,12 @@ $("transfer-close").onclick = () => { $("transfer").hidden = true; $("transfer-t
     else if (!batch.length) setStatus(prepared ? "Ready to share." : "Ready.");
   } catch (err) {
     setStatus(`Can't reach your Freenet node: ${err.message}`, true);
+    showSwitches();
     keepStarted = true;
     checkKeep();
     return;
   }
+  await loadSettings(); // first: the switches settle before anything else is shown
   try {
     uploads = await client.delegate("uploads");
   } catch (err) {

@@ -135,6 +135,21 @@ fn meaning(name: []const u8) []const u8 {
     \\their code, and their owners can still change them. If the change is
     \\intended, set `current pixie_album <built hash>`.
     ;
+    if (eq(u8, name, "pixie_reactions")) return
+    \\Reactions get new ids. Public images shared from now on take reactions under the
+    \\new code; older ones keep theirs on their own pages. If that's fine, set
+    \\`current pixie_reactions <built hash>`.
+    ;
+    if (eq(u8, name, "pixie_memory")) return
+    \\The memory delegate inside public image pages (src/memory.zig) changed: images
+    \\shared from now on carry the new one, which starts empty (nodes remember nothing
+    \\for them yet). Older images keep theirs. If that's fine, set
+    \\`current pixie_memory <built hash>`.
+    ;
+    if (eq(u8, name, "settings")) return
+    \\The settings delegate is new, with empty storage: Pixie's switches go back to
+    \\their defaults once (nothing else is lost). Set `current settings <built hash>`.
+    ;
     if (eq(u8, name, "site")) return
     \\The web container (from freenet-zig, or a different Zig version) changed, so
     \\Pixie gets a new id: a new URL, and every delegate a new key. The previous

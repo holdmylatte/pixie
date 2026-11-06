@@ -9,6 +9,7 @@
 //!     metadata  {"pixie":1,"file":"image.webp","mime":"image/webp","width":W,"height":H,"size":N}
 //!               plus, optionally, "caption":C (at most 280 bytes of UTF-8, no
 //!               control characters; shown under the image and used as its alt text)
+//!               and "reactions":false (the owner turned reactions off, PX-07)
 //!     archive   exactly two files: index.html (the viewer) and `file` (N bytes),
 //!               in the strict stored-xz/ustar form archive.zig accepts
 //!     index.html  the public viewer (web/viewer.html, `public_viewer`) with this
@@ -68,6 +69,8 @@ pub const Metadata = struct {
     size: u64,
     /// Empty: no caption.
     caption: []const u8 = "",
+    /// Whether the page offers reactions (the uploader's "Reactions" switch).
+    reactions: bool = true,
 };
 
 /// A parsed public image.
@@ -116,8 +119,9 @@ pub fn parse(gpa: std.mem.Allocator, state: []const u8) Error!Image {
 }
 
 /// The viewer page for an image: the pinned template with `{{file}}`,
-/// `{{width}}`, `{{height}}`, `{{size}}`, `{{kind}}`, `{{caption}}` and `{{alt}}`
-/// filled in from `meta`, exactly as the uploader's `pixieFill` does it. The
+/// `{{width}}`, `{{height}}`, `{{size}}`, `{{kind}}`, `{{caption}}`, `{{alt}}` and
+/// `{{reactions}}` ("true" or "false") filled in from `meta`, exactly as the
+/// uploader's `pixieFill` does it. The
 /// caption is HTML-escaped (`common.htmlEscape`); `{{alt}}` is the caption, or
 /// `common.default_alt` without one.
 pub fn renderViewer(gpa: std.mem.Allocator, meta: Metadata) Error![]u8 {
@@ -142,6 +146,8 @@ pub fn renderViewer(gpa: std.mem.Allocator, meta: Metadata) Error![]u8 {
             try common.htmlEscape(gpa, meta.caption)
         else if (std.mem.eql(u8, name, "alt"))
             (if (meta.caption.len == 0) common.default_alt else try common.htmlEscape(gpa, meta.caption))
+        else if (std.mem.eql(u8, name, "reactions"))
+            (if (meta.reactions) "true" else "false")
         else
             return error.InvalidImage; // tools/gen_page.zig allows no others
         try out.appendSlice(gpa, value);
@@ -426,6 +432,23 @@ test "captions: shown as text, used as alt, checked" {
     try expectValidity(.invalid, try captionState(a, try metaJson(a, "image.webp", "image/webp", fake_webp.len), "a caption")); // page has one, metadata doesn't
     try expectValidity(.invalid, try captionState(a, try captionMeta(a, "a caption"), "")); // and the other way round
     try expectValidity(.invalid, try captionState(a, "{\"pixie\":1,\"file\":\"image.webp\",\"mime\":\"image/webp\",\"width\":2,\"height\":3,\"size\":24,\"caption\":1}", ""));
+}
+
+test "reactions can be turned off, and the page says so" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const on = try viewerFor(a, "image.webp", "image/webp", fake_webp.len);
+    try testing.expect(std.mem.indexOf(u8, on, "const REACTIONS_ON = true;") != null);
+    const meta = "{\"pixie\":1,\"file\":\"image.webp\",\"mime\":\"image/webp\",\"width\":2,\"height\":3,\"size\":24,\"reactions\":false}";
+    const off = try renderViewer(a, .{ .pixie = 1, .file = "image.webp", .mime = "image/webp", .width = 2, .height = 3, .size = fake_webp.len, .reactions = false });
+    try testing.expect(std.mem.indexOf(u8, off, "const REACTIONS_ON = false;") != null);
+    const image_file: archive.File = .{ .name = "image.webp", .data = fake_webp };
+    try expectValidity(.valid, try makeState(a, meta, &.{ .{ .name = "index.html", .data = off }, image_file }));
+    // the page must match the flag both ways
+    try expectValidity(.invalid, try makeState(a, meta, &.{ .{ .name = "index.html", .data = on }, image_file }));
+    try expectValidity(.invalid, try makeState(a, try metaJson(a, "image.webp", "image/webp", fake_webp.len), &.{ .{ .name = "index.html", .data = off }, image_file }));
+    try expectValidity(.invalid, try makeState(a, "{\"pixie\":1,\"file\":\"image.webp\",\"mime\":\"image/webp\",\"width\":2,\"height\":3,\"size\":24,\"reactions\":0}", &.{ .{ .name = "index.html", .data = off }, image_file }));
 }
 
 test "sizes are written like the uploader's pixieSize" {

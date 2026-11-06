@@ -2,7 +2,7 @@
 # Runs the node tests (README.md). The first run makes the venv and fetches
 # Chromium, all inside this directory, unless VENV / PLAYWRIGHT_BROWSERS_PATH
 # point at existing ones (e.g. freenet-coin's nodetests). Arguments go to pytest:
-#   ./run.sh                     every task (PX-03, PX-01, PX-02, PX-04, PX-06)
+#   ./run.sh                     every task (PX-03, PX-01, PX-02, PX-04, PX-06, PX-07)
 #   ./run.sh test_px02_albums.py one of them
 #   HEADED=1 ./run.sh            watch the browser
 set -e

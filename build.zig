@@ -18,6 +18,23 @@ pub fn build(b: *std.Build) void {
         .name = "pixie_views",
         .root_source_file = b.path("src/views.zig"),
     });
+    // The reactions to a public image (PX-07, see src/reactions.zig).
+    const reactions = freenet.addContract(b, dep, .{
+        .name = "pixie_reactions",
+        .root_source_file = b.path("src/reactions.zig"),
+    });
+    // What a node remembers about the public images opened on it (views counted,
+    // reactions given): every public image page carries this delegate's Wasm and
+    // registers it (see src/memory.zig). Not part of Pixie's own page.
+    const memory = freenet.addDelegate(b, dep, .{
+        .name = "pixie_memory",
+        .root_source_file = b.path("src/memory.zig"),
+    });
+    // Pixie's settings (its switches), on your own node.
+    const settings = freenet.addDelegate(b, dep, .{
+        .name = "settings",
+        .root_source_file = b.path("src/settings.zig"),
+    });
     // Your private list of uploads, on your own node.
     const uploads = freenet.addDelegate(b, dep, .{
         .name = "uploads",
@@ -29,7 +46,8 @@ pub fn build(b: *std.Build) void {
     // (the exact encrypted viewer page and its hash, which pixie_sealed accepts)
     // and `public_viewer` (the public viewer template, which pixie_image fills in
     // from an image's metadata and accepts). The public viewer gets pixie_views'
-    // code hash and Pixie's own id (for its "Share your own images" link) here.
+    // and pixie_reactions' code hashes and Pixie's own id (for its "Share your own
+    // images" link) here.
     // It checks the viewers against src/common.zig's page limit.
     const common = b.createModule(.{ .root_source_file = b.path("src/common.zig") });
     const gen = b.addExecutable(.{
@@ -44,7 +62,7 @@ pub fn build(b: *std.Build) void {
 
     // The real build. Pixie's id comes from the signing key (it doesn't depend
     // on the page), so the viewer can link to the Pixie that built it.
-    const pages = generate(b, dep, gen, views, freenet.addAppId(b, dep, key));
+    const pages = generate(b, dep, gen, .{ .views = views, .reactions = reactions, .memory = memory }, freenet.addAppId(b, dep, key));
     const image = imageContract(b, dep, pages.public_viewer);
     const sealed = sealedContract(b, dep, pages.sealed_viewer);
     // Albums (PX-02): the contract, and the delegate that keeps their keys.
@@ -68,7 +86,9 @@ pub fn build(b: *std.Build) void {
     const previous = release.addOutputFileArg("previous.js");
     release.addArtifactArg2(uploads, .{ .prefix = "uploads=" });
     release.addArtifactArg2(albums, .{ .prefix = "albums=" });
-    for ([_]*std.Build.Step.Compile{ image, sealed, views, album }) |c| release.addArtifactArg2(c, .{ .prefix = b.fmt("{s}=", .{c.name}) });
+    release.addArtifactArg2(memory, .{ .prefix = "pixie_memory=" });
+    release.addArtifactArg2(settings, .{ .prefix = "settings=" });
+    for ([_]*std.Build.Step.Compile{ image, sealed, views, reactions, album }) |c| release.addArtifactArg2(c, .{ .prefix = b.fmt("{s}=", .{c.name}) });
 
     // Its own contract is the library's web container: a site signed by the
     // key `fdev website init pixie` made. That gives Pixie an id that stays the
@@ -76,27 +96,52 @@ pub fn build(b: *std.Build) void {
     const app = freenet.addWebApp(b, dep, .{
         .page = pages.page,
         .signing_key = key,
-        .delegates = &.{ uploads, albums },
-        .contracts = &.{ image, sealed, views, album },
+        .delegates = &.{ uploads, albums, settings },
+        .contracts = &.{ image, sealed, views, reactions, album },
         .files = &.{.{ .name = "previous.js", .path = previous }},
     });
     release.addArtifactArg2(app.contract, .{ .prefix = "site=" });
+
+    // zig build publish [-Dnode-port=7509] [-Dfdev=<path>]: the site to your node
+    // with fdev, after a full build (as beehive does). Only the site: the image,
+    // counter and reaction contracts go out with each upload, and the page
+    // registers its delegates itself. With -Drelease it publishes only a build
+    // that matches release/hashes.txt.
+    const node_port = b.option(u16, "node-port", "Your node's WebSocket port, for `zig build publish` (default 7509)") orelse 7509;
+    const fdev = b.option([]const u8, "fdev", "The fdev program, for `zig build publish` (default: the Freenet app's, else fdev on PATH)") orelse blk: {
+        const app_fdev = "/Applications/Freenet.app/Contents/MacOS/fdev";
+        std.Io.Dir.cwd().access(b.graph.io, app_fdev, .{}) catch break :blk "fdev";
+        break :blk app_fdev;
+    };
+    const publish_step = b.step("publish", "Publish Pixie to your node with fdev (-Dnode-port, default 7509)");
+    const pub_site = b.addSystemCommand(&.{ fdev, "--port", b.fmt("{d}", .{node_port}), "publish", "--code" });
+    pub_site.addFileArg(app.output.path(b, "web_container.wasm"));
+    pub_site.addArg("--parameters");
+    pub_site.addFileArg(app.output.path(b, "params.bin"));
+    pub_site.addArgs(&.{ "contract", "--state" });
+    pub_site.addFileArg(app.output.path(b, "state.bin"));
+    pub_site.has_side_effects = true;
+    pub_site.step.dependOn(&release.step); // a release build that doesn't match hashes.txt publishes nothing
+    publish_step.dependOn(&pub_site.step);
+    publish_step.dependOn(b.getInstallStep());
+
     b.getInstallStep().dependOn(&release.step);
     b.getInstallStep().dependOn(app.install);
 
     // Tests use the same pages with a made-up id (32 zero bytes), so
     // `zig build test` works without the signing key.
-    const test_pages = generate(b, dep, gen, views, b.addWriteFiles().add("app_id.txt", "11111111111111111111111111111111"));
+    const test_pages = generate(b, dep, gen, .{ .views = views, .reactions = reactions, .memory = memory }, b.addWriteFiles().add("app_id.txt", "11111111111111111111111111111111"));
     const test_step = b.step("test", "Run unit tests and Wasm ABI checks");
     const album_viewer = test_pages.album_viewer;
     freenet.addTests(b, dep, test_step, .{
-        .sources = &.{ b.path("src/views.zig"), b.path("src/uploads.zig"), b.path("src/albums.zig") },
-        .delegates = &.{ uploads, albums },
+        .sources = &.{ b.path("src/views.zig"), b.path("src/reactions.zig"), b.path("src/memory.zig"), b.path("src/settings.zig"), b.path("src/uploads.zig"), b.path("src/albums.zig") },
+        .delegates = &.{ uploads, albums, memory, settings },
         .contracts = &.{
             imageContract(b, dep, test_pages.public_viewer),
             sealedContract(b, dep, test_pages.sealed_viewer),
             albumContract(b, dep, album_viewer),
             views,
+            reactions,
             app.contract,
         },
     });
@@ -152,7 +197,10 @@ const Pages = struct {
 };
 
 /// Runs tools/gen_page.zig with Pixie's id from `app_id` (a text file, base58).
-fn generate(b: *std.Build, dep: *std.Build.Dependency, gen: *std.Build.Step.Compile, views: *std.Build.Step.Compile, app_id: std.Build.LazyPath) Pages {
+/// The modules whose Wasm (or its hash) goes into the public viewer.
+const ViewerModules = struct { views: *std.Build.Step.Compile, reactions: *std.Build.Step.Compile, memory: *std.Build.Step.Compile };
+
+fn generate(b: *std.Build, dep: *std.Build.Dependency, gen: *std.Build.Step.Compile, m: ViewerModules, app_id: std.Build.LazyPath) Pages {
     const run = b.addRunArtifact(gen);
     run.addFileArg2(b.path("web/index.html"), .{});
     run.addFileArg2(b.path("web/viewer.html"), .{});
@@ -160,7 +208,9 @@ fn generate(b: *std.Build, dep: *std.Build.Dependency, gen: *std.Build.Step.Comp
     run.addFileArg2(b.path("web/album.html"), .{});
     run.addFileArg2(dep.path("js/freenet.js"), .{});
     run.addFileArg2(b.path("build.zig.zon"), .{}); // .version, shown next to the logo
-    run.addArtifactArg2(views, .{});
+    run.addArtifactArg2(m.views, .{});
+    run.addArtifactArg2(m.reactions, .{});
+    run.addArtifactArg2(m.memory, .{});
     run.addFileArg2(app_id, .{});
     return .{
         .page = run.addOutputFileArg2("index.html", .{}),

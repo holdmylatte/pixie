@@ -3,7 +3,8 @@
 Share an image on [Freenet](https://freenet.org), publicly or encrypted so only
 people with the link can see it.
 
-- **Public:** you get a page link (with a view counter) and a raw image link
+- **Public:** you get a page link (with a view counter, and reactions you can
+  turn off when sharing) and a raw image link
   you can embed anywhere.
 - **Encrypted:** you get one secret link. The image is encrypted in your
   browser, and the key travels only in the link, never over the network.
@@ -52,13 +53,16 @@ zig build                 # the app goes to zig-out/site/
 
 ```sh
 freenet local
-fdev publish --code zig-out/site/web_container.wasm --parameters zig-out/site/params.bin \
-  contract --state zig-out/site/state.bin
+zig build publish           # builds, then publishes the site to your node with fdev
 cat zig-out/site/site.txt   # open the local URL it prints
 ```
 
-To publish a release to the real network, build it with `zig build -Drelease`.
-It checks that nothing changed by accident: see "Releases" in AGENTS.md.
+`-Dnode-port=7510` publishes to a node on another port; `-Dfdev=<path>` picks the
+`fdev` program (by default the Freenet app's, else `fdev` on your PATH).
+
+To publish a release to the real network, use `zig build publish -Drelease`. It
+checks that nothing changed by accident and publishes nothing if something did:
+see "Releases" in AGENTS.md.
 
 ## Contributing
 
@@ -87,9 +91,12 @@ Issues and pull requests are welcome. Planned work is in
   tell when an image they gave only to you was viewed. Encrypted images have no
   counter.
 - Images up to 4 MiB: WebP, PNG, JPEG, GIF or AVIF.
-- Freenet doesn't guarantee storage. Pixie keeps your recent uploads alive while
-  it's open. People who like a public image can help: **Keep this image on your
-  node** on its page adds it to their own Pixie, which then hosts it too.
+- Freenet doesn't guarantee storage. Every node that opens or passes on an image
+  keeps a copy until it runs short of space; images nobody asks for are the first
+  to go. While Pixie is open, your node subscribes to your recent uploads, which
+  puts them last in line. People who like a public image can help: **Save to
+  your Pixie** on its page adds it to their own list, and their Pixie then does
+  the same for it.
 
 ## For other apps
 

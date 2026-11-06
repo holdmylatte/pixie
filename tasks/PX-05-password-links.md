@@ -1,7 +1,7 @@
 # PX-05: Password-protected encrypted links
 
-- **Status:** open
-- **Priority:** P2
+- **Status:** open (parked)
+- **Priority:** P3 (lowest; don't start without asking the user)
 - **Area:** contracts, viewers, page
 - **Effort:** M
 - **Depends on:** nothing
@@ -47,3 +47,11 @@ and give the password to a few people separately.
   allows: weak passwords will fall. The page must say so.
 - Decide whether the list stores the password (convenient) or only the derived
   secret (recommend: the derived secret; same as today's entries).
+
+## Parked (2026-11-06)
+
+The user's decision: not now, lowest priority. A password link is too close to
+the encrypted link people already have (both keep an image private); offering
+both would confuse people. Open questions, if it ever comes back: what the list
+keeps (the password, or only the derived key) and the link form (plain, or
+`#p`). Both were asked and left open.
