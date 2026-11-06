@@ -50,9 +50,13 @@ fdev publish --code zig-out/site/web_container.wasm --parameters zig-out/site/pa
 cat zig-out/site/site.txt   # open the local URL it prints
 ```
 
+To publish a release to the real network, build it with `zig build -Drelease`.
+It checks that nothing changed by accident: see "Releases" in AGENTS.md.
+
 ## Contributing
 
-Issues and pull requests are welcome. Before you start:
+Issues and pull requests are welcome. Planned work is in
+[tasks/ISSUES.md](tasks/ISSUES.md), sorted by priority. Before you start:
 
 - Run `zig build test` before sending changes.
 - There's no npm or other build tooling: the pages in `web/` are plain HTML
@@ -62,7 +66,8 @@ Issues and pull requests are welcome. Before you start:
   contract or a viewer page.
 - **Contracts are forever.** Changing a contract or a viewer page changes the
   keys of all new images (old links keep working), so those changes need a good
-  reason.
+  reason. Changing the uploads delegate needs a line in `release/hashes.txt`, so
+  that users' lists come over to the new one.
 
 ## Good to know
 

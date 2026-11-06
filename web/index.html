@@ -159,6 +159,7 @@
 
 <!-- pixie:templates -->
 <script src="freenet.js"></script>
+<script src="previous-uploads.js"></script>
 <script>
 "use strict";
 const { blake3, base58Decode, bytesToHex } = FreenetClient.util;
@@ -726,6 +727,7 @@ function forgetButton(key) {
     clearTimeout(timer);
     try {
       await uploads.sendText(`remove ${key}`);
+      await forgetEarlier(key);
       await refreshUploads();
     } catch (err) {
       reset();
@@ -738,6 +740,45 @@ function forgetButton(key) {
 
 let keptAlive = false;
 
+// ---- upgrades: the lists of earlier releases ----
+
+/**
+ * The uploads delegates of earlier releases (previous-uploads.js, made from
+ * release/hashes.txt, newest first). A new build of the delegate starts empty,
+ * but the earlier ones are still on the node and still answer Pixie (same id),
+ * so their entries are copied into this one, secrets included. This runs on
+ * every visit: an earlier delegate that isn't on this node, or doesn't answer,
+ * is asked again next time, and an entry already here is left as it is.
+ * Nothing is removed from the earlier delegates, except by "Forget"
+ * (`forgetEarlier`), so a forgotten image doesn't come back. Returns how many
+ * entries came over.
+ */
+async function carryOver() {
+  const here = new Set((await listUploads()).map((it) => it.key));
+  let added = 0, failed = 0;
+  for (const codeHash of PIXIE_PREVIOUS_UPLOADS) {
+    let items;
+    try { items = parseUploads(await client.delegateAt(codeHash).sendText("list")); } catch { continue; }
+    for (const { key, secret, info } of items) {
+      if (here.has(key)) continue;
+      try {
+        await uploads.sendText(`add ${key} ${secret ?? "-"} ${JSON.stringify(info)}`);
+        here.add(key);
+        added++;
+      } catch { failed++; }
+    }
+  }
+  if (failed) throw new Error(`${failed} ${failed === 1 ? "entry" : "entries"} didn't come over from the previous version; trying again next time`);
+  return added;
+}
+
+/** Removes `key` from the earlier releases' lists too (see carryOver). */
+async function forgetEarlier(key) {
+  for (const codeHash of PIXIE_PREVIOUS_UPLOADS) {
+    try { await client.delegateAt(codeHash).sendText(`remove ${key}`); } catch { /* not on this node */ }
+  }
+}
+
 /** The fields Pixie stores per entry, validated (entries come from the delegate, or an import). */
 function cleanInfo(x) {
   const info = {};
@@ -749,9 +790,14 @@ function cleanInfo(x) {
   return info;
 }
 
-/** Validated entries of Pixie's list ("<key> <secret|-> <info>"), newest first. */
+/** Validated entries of Pixie's list, newest first. */
 async function listUploads() {
-  return (await uploads.sendText("list")).map((line) => {
+  return parseUploads(await uploads.sendText("list"));
+}
+
+/** Validated entries from the replies to "list" ("<key> <secret|-> <info>"), newest first. */
+function parseUploads(lines) {
+  return lines.map((line) => {
     const [key, secret, ...rest] = line.split(" ");
     let parsed = null;
     try { parsed = JSON.parse(rest.join(" ")); } catch {}
@@ -819,8 +865,8 @@ async function refreshUploads() {
     return li;
   }));
   $("uploads-note").textContent = items.length
-    ? "Kept privately on your own node, for this Pixie version only (other apps can't see it). It includes the keys of encrypted images. “Forget” only removes an image from this list."
-    : "Nothing yet. Images you share appear here, kept privately on your own node for this Pixie version. Coming from another version? Use “Import list”.";
+    ? "Kept privately on your own node (other apps can't see it). It includes the keys of encrypted images. “Forget” only removes an image from this list."
+    : "Nothing yet. Images you share appear here, kept privately on your own node. Have a list exported from another Pixie? Use “Import list”.";
 
   // In the background, after anything already queued: view counts of recent
   // public images, and (once) subscriptions so this node keeps hosting them.
@@ -963,6 +1009,13 @@ $("transfer-close").onclick = () => { $("transfer").hidden = true; $("transfer-t
     await refreshUploads();
   } catch (err) {
     $("uploads-note").textContent = `Couldn't load your list: ${err.message}`; // saving still works
+  }
+  // Then anything still in an earlier release's list (shown as it arrives).
+  try {
+    if (await carryOver()) await refreshUploads();
+  } catch (err) {
+    await refreshUploads().catch(() => {});
+    $("uploads-note").textContent = err.message;
   }
 })();
 </script>

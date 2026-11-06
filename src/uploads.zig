@@ -2,10 +2,15 @@
 //! own node.
 //!
 //! The page can't use localStorage (it runs in a sandboxed iframe), so the
-//! list lives in this delegate's secrets:
+//! list lives in this delegate's secrets, one per image:
 //!
-//!     "up:<image key>"  ->  info (a short JSON string chosen by the page)
-//!     "sk:<image key>"  ->  the secret (43 chars, base64url)   encrypted images only
+//!     "up:<image key>"  ->  "<secret|-> <info>"
+//!
+//! The secret (43 chars, base64url) is there for encrypted images only; info
+//! is a short JSON string chosen by the page. One value per image, not one for
+//! the info and another for the secret: the node stores every value as its own
+//! file (at least one 4 KiB disk block), and keeps earlier versions of a value
+//! it overwrites (`.snapshots`, the user's backups), so each value costs disk.
 //!
 //! Any app that knows this delegate's key can message it (its code is embedded
 //! in Pixie's page, so the key is public), including a page inside someone's
@@ -52,15 +57,12 @@ pub fn handle(d: *freenet.Delegate, msg: freenet.Inbound) !void {
     const secrets = d.secrets();
 
     if (std.mem.eql(u8, payload, "list")) {
-        const info_prefix = "up:";
-        for (try secrets.list(info_prefix)) |name| {
-            if (!std.mem.startsWith(u8, name, info_prefix)) continue;
-            const key = name[info_prefix.len..];
+        for (try secrets.list(prefix)) |name| {
+            if (!std.mem.startsWith(u8, name, prefix)) continue;
+            const key = name[prefix.len..];
             if (!isKey(key)) continue;
-            const info = (try secrets.get(name)) orelse continue;
-            const stored = try secrets.get(try entryName(d.allocator, "sk:", key));
-            const secret: []const u8 = if (stored) |s| (if (isSecret(s)) s else "-") else "-";
-            try d.replyFmt("{s} {s} {s}", .{ key, secret, info });
+            const entry = parseEntry((try secrets.get(name)) orelse continue) orelse continue;
+            try d.replyFmt("{s} {s} {s}", .{ key, entry.secret, entry.info });
         }
         return;
     }
@@ -72,34 +74,51 @@ pub fn handle(d: *freenet.Delegate, msg: freenet.Inbound) !void {
         const info = fields.rest();
         if (!isKey(key)) return d.fail("not a contract key");
         if (info.len == 0 or info.len > max_info) return d.fail("info must be 1 to 512 bytes");
-        const secret_name = try entryName(d.allocator, "sk:", key);
+        if (!std.mem.eql(u8, secret, "-") and !isSecret(secret)) return d.fail("not a secret");
+        const name = try entryName(d.allocator, key);
         // An encrypted image has exactly one secret (its key is derived from
         // the ciphertext), so an `add` never needs to change a stored one. A
         // pasted list that tried to would lose the image for good.
-        if (!std.mem.eql(u8, secret, "-")) {
-            if (!isSecret(secret)) return d.fail("not a secret");
-            if (try secrets.get(secret_name)) |stored| {
-                if (!std.mem.eql(u8, stored, secret)) return d.fail("this image already has another secret");
-            } else try secrets.set(secret_name, secret);
-        }
-        try secrets.set(try entryName(d.allocator, "up:", key), info);
+        var keep = secret;
+        if (try secrets.get(name)) |value| if (parseEntry(value)) |stored| {
+            if (!std.mem.eql(u8, stored.secret, "-")) {
+                if (std.mem.eql(u8, secret, "-")) {
+                    keep = stored.secret;
+                } else if (!std.mem.eql(u8, secret, stored.secret)) {
+                    return d.fail("this image already has another secret");
+                }
+            }
+        };
+        try secrets.set(name, try std.mem.concat(d.allocator, u8, &.{ keep, " ", info }));
         return d.reply("ok");
     }
 
     if (std.mem.startsWith(u8, payload, "remove ")) {
         const key = payload["remove ".len..];
         if (!isKey(key)) return d.fail("not a contract key");
-        const removed = secrets.remove(try entryName(d.allocator, "up:", key));
-        _ = secrets.remove(try entryName(d.allocator, "sk:", key));
-        return d.reply(if (removed) "ok" else "not found");
+        return d.reply(if (secrets.remove(try entryName(d.allocator, key))) "ok" else "not found");
     }
 
     return d.fail("unknown request");
 }
 
-/// "<kind><key>", e.g. "up:4sh7…".
-fn entryName(gpa: std.mem.Allocator, kind: []const u8, key: []const u8) ![]const u8 {
-    return std.mem.concat(gpa, u8, &.{ kind, key });
+/// Prefix of every entry's name.
+const prefix = "up:";
+
+/// "up:<key>", e.g. "up:4sh7…".
+fn entryName(gpa: std.mem.Allocator, key: []const u8) ![]const u8 {
+    return std.mem.concat(gpa, u8, &.{ prefix, key });
+}
+
+const Entry = struct { secret: []const u8, info: []const u8 };
+
+/// A stored "<secret|-> <info>", or null if it isn't one.
+fn parseEntry(value: []const u8) ?Entry {
+    const space = std.mem.indexOfScalar(u8, value, ' ') orelse return null;
+    const entry: Entry = .{ .secret = value[0..space], .info = value[space + 1 ..] };
+    if (!std.mem.eql(u8, entry.secret, "-") and !isSecret(entry.secret)) return null;
+    if (entry.info.len == 0 or entry.info.len > max_info) return null;
+    return entry;
 }
 
 /// A base58 contract key as Freenet prints it (32 bytes -> 32..44 chars).
@@ -156,8 +175,9 @@ test "add, list, remove" {
     try testing.expectEqualStrings("ok", (try t.ask(@This(), "add " ++ key_a ++ " - {\"t\":1}", pixie))[0]);
     const add_b = "add " ++ key_b ++ " " ++ secret_a ++ " {\"t\":2, \"note\":\"with spaces\"}";
     try testing.expectEqualStrings("ok", (try t.ask(@This(), add_b, pixie))[0]);
-    try testing.expectEqualStrings("{\"t\":1}", t.secret("up:" ++ key_a).?);
-    try testing.expectEqualStrings(secret_a, t.secret("sk:" ++ key_b).?);
+    // one value per image, the secret in it
+    try testing.expectEqualStrings("- {\"t\":1}", t.secret("up:" ++ key_a).?);
+    try testing.expectEqualStrings(secret_a ++ " {\"t\":2, \"note\":\"with spaces\"}", t.secret("up:" ++ key_b).?);
 
     const listed = sorted(try t.ask(@This(), "list", pixie));
     try testing.expectEqual(@as(usize, 2), listed.len);
@@ -165,7 +185,7 @@ test "add, list, remove" {
     try testing.expectEqualStrings(key_b ++ " " ++ secret_a ++ " {\"t\":2, \"note\":\"with spaces\"}", listed[1]);
 
     try testing.expectEqualStrings("ok", (try t.ask(@This(), "remove " ++ key_b, pixie))[0]);
-    try testing.expect(t.secret("sk:" ++ key_b) == null); // the secret goes too
+    try testing.expect(t.secret("up:" ++ key_b) == null); // the secret goes with it
     try testing.expectEqualStrings("not found", (try t.ask(@This(), "remove " ++ key_b, pixie))[0]);
     try testing.expectEqual(@as(usize, 1), (try t.ask(@This(), "list", pixie)).len);
 }
@@ -208,14 +228,19 @@ test "adding again replaces the info, never the secret" {
     // public entries are replaced as before
     _ = try t.ask(@This(), "add " ++ key_b ++ " - old", pixie);
     _ = try t.ask(@This(), "add " ++ key_b ++ " - new", pixie);
-    try testing.expectEqualStrings("new", t.secret("up:" ++ key_b).?);
+    try testing.expectEqualStrings("- new", t.secret("up:" ++ key_b).?);
+    // an entry without a secret takes one
+    _ = try t.ask(@This(), "add " ++ key_b ++ " " ++ secret_a ++ " newer", pixie);
+    try testing.expectEqualStrings(secret_a ++ " newer", t.secret("up:" ++ key_b).?);
 }
 
 test "empty list, and other secrets are ignored" {
     t.reset();
     try testing.expectEqual(@as(usize, 0), (try t.ask(@This(), "list", pixie)).len);
     try t.putSecret("something-else", "x");
-    try t.putSecret("up:not-a-key", "x");
+    try t.putSecret("up:not-a-key", "- x");
+    try t.putSecret("up:" ++ key_a, "no-space");
+    try t.putSecret("up:" ++ key_b, "short-secret {}");
     try testing.expectEqual(@as(usize, 0), (try t.ask(@This(), "list", pixie)).len);
 }
 

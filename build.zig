@@ -6,6 +6,7 @@ const signing_key = "pixie";
 
 pub fn build(b: *std.Build) void {
     const dep = b.dependencyFromBuildZig(freenet, .{});
+    const is_release = b.option(bool, "release", "A release for the real network: fail unless every module matches release/hashes.txt") orelse false;
 
     // The view counter of a public image (see src/views.zig).
     const views = freenet.addContract(b, dep, .{
@@ -42,6 +43,21 @@ pub fn build(b: *std.Build) void {
     const image = imageContract(b, dep, pages.public_viewer);
     const sealed = sealedContract(b, dep, pages.sealed_viewer);
 
+    // Every module against release/hashes.txt (a changed module is a new key;
+    // AGENTS.md, "Releases"), and the uploads delegates of earlier releases
+    // for the page, which carries their entries over. Only a release build
+    // fails on a difference.
+    const release_tool = b.addExecutable(.{ .name = "pixie-release", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/release.zig"),
+        .target = b.graph.host,
+    }) });
+    const release = b.addRunArtifact(release_tool);
+    release.addArg(if (is_release) "release" else "test");
+    release.addFileArg(b.path("release/hashes.txt"));
+    const previous_uploads = release.addOutputFileArg("previous-uploads.js");
+    release.addArtifactArg2(uploads, .{ .prefix = "uploads=" });
+    for ([_]*std.Build.Step.Compile{ image, sealed, views }) |c| release.addArtifactArg2(c, .{ .prefix = b.fmt("{s}=", .{c.name}) });
+
     // Its own contract is the library's web container: a site signed by the
     // key `fdev website init pixie` made. That gives Pixie an id that stays the
     // same across builds, which the uploads delegate checks (`requireApp`).
@@ -50,7 +66,10 @@ pub fn build(b: *std.Build) void {
         .signing_key = signing_key,
         .delegates = &.{uploads},
         .contracts = &.{ image, sealed, views },
+        .files = &.{.{ .name = "previous-uploads.js", .path = previous_uploads }},
     });
+    release.addArtifactArg2(app.contract, .{ .prefix = "site=" });
+    b.getInstallStep().dependOn(&release.step);
     b.getInstallStep().dependOn(app.install);
 
     // Tests use the same pages with a made-up id (32 zero bytes), so
@@ -93,6 +112,11 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "common", .module = common }},
     }) });
     test_step.dependOn(&b.addRunArtifact(gen_tests).step);
+    const release_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/release.zig"),
+        .target = b.graph.host,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(release_tests).step);
 }
 
 const Pages = struct {

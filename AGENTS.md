@@ -25,7 +25,9 @@ web/sealed.html     encrypted viewer (no placeholders: identical for every encry
 tools/gen_page.zig  build step: viewers + freenet.js -> JSON block in the uploader page, and the
                     generated modules `sealed_viewer` (`blake3`, `page`) that pixie_sealed imports
                     and `public_viewer` (`template`) that pixie_image imports
-build.zig           addContract x3, addDelegate, gen step, addWebApp, addTests (+ gen tool tests)
+tools/release.zig   build step: the built modules against release/hashes.txt, and previous-uploads.js for the page
+release/hashes.txt  the code hash of each module as released, and the earlier uploads delegates (newest first)
+build.zig           addContract x3, addDelegate, gen step, release step, addWebApp, addTests (+ tool tests)
 ```
 
 ## Commands
@@ -33,7 +35,8 @@ build.zig           addContract x3, addDelegate, gen step, addWebApp, addTests (
 ```sh
 fdev website init pixie   # once per machine: Pixie's signing key (build.zig names it "pixie")
 zig build test
-zig build
+zig build                 # a test build
+zig build -Drelease       # a release for the real network: fails unless release/hashes.txt matches
 ```
 
 `build.zig` gives only the key's *name*; freenet-pack finds the file in the freenet
@@ -41,6 +44,40 @@ config directory like `fdev` does. Without the key `zig build` fails (`zig build
 doesn't need it).
 
 Running on a node: see README.md.
+
+## Releases
+
+`release/hashes.txt` records each module's code hash as released on the real
+network (`current <module> <hash>`; `site` is freenet-zig's web container).
+Only real releases go there, never test builds. Publish to the real network only
+from `zig build -Drelease`: it fails when a module no longer matches (or has no
+line yet) and says what the change means. A plain `zig build` doesn't check;
+when its uploads delegate isn't the released one, the released one comes first
+in its previous delegates, so a test build carries lists over the way the next
+release will. On a release:
+
+- **uploads:** move the old hash to a `previous uploads <hash> <note>` line
+  (newest first, above the older ones) and put the new one in `current uploads`.
+  On every visit the page (`carryOver` in web/index.html) asks each previous
+  delegate for its `list`, by code hash alone (freenet.js's `client.delegateAt`:
+  the node still has the old Wasm), and adds the entries this one is missing,
+  secrets included. "Forget" also sends `remove` to the previous delegates
+  (`forgetEarlier`), or the next visit would bring the image back. So keep
+  reading the `list` reply format of every previous build, and never remove a
+  `previous` line for a build users may still have.
+- **pixie_image, pixie_sealed:** images shared from then on get new keys; old
+  links keep working (each image carries its own code). Update the `current` line.
+- **pixie_views:** new public images count under the new code; the list then
+  shows no count for older ones (their pages still count). Update the line if
+  that's acceptable.
+- **site:** must not change. It changes Pixie's id: a new URL, a new key for
+  every delegate, and the previous delegates refuse the new page (`requireApp`),
+  so lists don't carry over. Keep the `pixie` signing key, freenet-zig's web
+  container and the Zig version unchanged.
+
+1.1.0 (e8d16b4) was the first release. 1.2.0 changed uploads (secrets kept, one
+value per image), pixie_image and pixie_sealed (the pre-release review fixes) and
+lists 1.1.0's delegate as previous.
 
 ## Formats (the Zig files are the source of truth)
 
@@ -142,7 +179,7 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
 - **The list answers only Pixie itself** (`d.requireApp()`): freenet-pack sets the
   delegate's parameters to Pixie's app id (the contract id of the signed uploader
   site) and the node attests the sender's id, so no other Freenet app can ask for
-  the list and get every key. Entries are stored as `up:<key>` / `sk:<key>`. (It used
+  the list and get every key. Entries are stored one per image, `up:<key>` → `<secret|-> <info>` (1.1.0 kept the secret in a separate `sk:<key>`; one value is one file on the node, see Gotchas). (It used
   to be one namespace per asking origin, because the old content-addressed
   container gave every Pixie build a new id.) Pixie's id now comes from its signing
   key, so builds signed with the same key share the list. A different key, or an
@@ -202,13 +239,24 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
   new public key. So does Pixie's id (another signing key, or another web container
   build): pixie_image built with someone else's key has a different code hash.
   Old links keep working.
-- **Changing `src/uploads.zig` orphans users' upload lists** (the delegate's key is
-  its code hash plus Pixie's id). Changing the uploader page does not: Pixie's id is
-  the same for every build signed with the same key. Losing the signing key means
-  no more updates to the uploader site; keep it backed up.
+- **The node stores each delegate value as its own encrypted file** (at least one
+  4 KiB block) and keeps earlier versions of a value it overwrites in `.snapshots/`
+  (up to ~62 per value, thinned over 2 years, 3 MiB budget; removing a value removes
+  them: freenet-core `secret_snapshots.rs`). So the list is one value per image, and
+  Pixie doesn't delete-then-rewrite to save the old version's file: those versions
+  are the user's backups (the user's choice). One list value per bucket was
+  considered and rejected: rewriting a bucket on every add makes the node keep up to
+  ~62 copies of it, about as much disk as one value per image, and a forgotten
+  image's secret would stay in those copies.
+- **Changing `src/uploads.zig` gives the delegate a new key, with empty storage**
+  (the key is its code hash plus Pixie's id). Users' lists come over only through
+  a `previous uploads` line in release/hashes.txt (see "Releases"). Changing the
+  uploader page does not: Pixie's id is the same for every build signed with the
+  same key. Losing the signing key means no more updates to the uploader site;
+  keep it backed up.
 - **Pixie's id also depends on the compiled web container**, so a different Zig
-  version gives a different id (and an empty list). Keep one toolchain, or publish
-  from a stored `zig-out/site/web_container.wasm`.
+  version or freenet-zig change to it gives a different id (and an empty list).
+  `zig build -Drelease` refuses that (`current site`).
 - The encrypted viewer reloads on `hashchange` (a new key in the same tab).
 - **Tab icon and title belong to the node's shell page.** The uploader sets them by
   posting `{ __freenet_shell__: true, type: "favicon", href }` (and `type: "title"`)
@@ -285,8 +333,24 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
   fragment forwarding (the shell source says yes), the viewers' WebSocket
   requests.
 
+- **Upgrades: carry-over from 1.1.0 (2026-11-06).** `zig build -Drelease`
+  passes with release/hashes.txt; the site key is unchanged (`4NMu7…`) and the
+  web container is byte-identical to the e8d16b4 build. Rebuilding e8d16b4 gives
+  uploads delegate key `3Xt8s35g…` (code hash `ed3a1bcc…`), the one registered on
+  the developer's node, and the page's `delegateAt` computes the same key. A
+  changed module makes `-Drelease` fail with its explanation. `carryOver` and
+  `forgetEarlier`, extracted from the built page, were run in jsc against fake
+  delegates speaking the uploads protocol: missing entries copied (secrets
+  included, invalid ones not), entries already present left alone, nothing on a
+  second visit, a forgotten image not coming back, no error when the old delegate
+  isn't on the node. Not yet run against a real node with a 1.1.0 list.
+
 ## Not done yet / ideas
 
 - Always-on pinning via a delegate (needs delegate outbound requests in freenet-zig).
 - River integration (README "For other apps").
-- Albums (signed, updatable list contract); upload progress / longer timeouts.
+- Upload progress / longer timeouts.
+
+Planned features are tasks in `tasks/` (index: `tasks/ISSUES.md`, one file per
+task, from `tasks/TEMPLATE.md`). Keep a task's file and its row in the index in
+step when its status changes.
