@@ -3,7 +3,7 @@
 End-to-end checks of Pixie on real Freenet nodes: the real Wasm on the real
 runtime, the real pages in a headless Chromium, real PUTs, GETs and updates
 going between two nodes. They run the acceptance checks of the tasks that need
-a node (PX-03, PX-01, PX-02, PX-04) in a few minutes. Modelled on freenet-coin's
+a node (PX-03, PX-01, PX-02, PX-04, PX-06) in a few minutes. Modelled on freenet-coin's
 `nodetests/`, whose node and cluster helpers they reuse.
 
 Python and Playwright are test tooling only: nothing here takes part in
@@ -57,6 +57,7 @@ The machine mustn't sleep during a run; on macOS `run.sh` holds it awake with
 | `test_px01_keep.py` | A shares; B opens the image's page (image over the network, a view counted), "Keep on your node" goes through the shell to B's Pixie, which asks; after "Keep it" the image is in B's list as kept; the same link says "Already kept"; A's own image is "one of your own"; a key that isn't a Pixie image is refused |
 | `test_px02_albums.py` | A makes a public album of 3; B sees 3; A adds a fourth; B shows 4 after reloading; on B "Open its page" goes through Pixie to the image's page; an encrypted album decrypted on B, and one of its images opened through Pixie with its key; "One album" in the queue gives an album B can open |
 | `test_px04_captions.py` | A captioned public image on B: the caption under the image and as alt, markup in it shown as text; no caption keeps the default alt; an encrypted image's caption after decrypting on B; captions typed per row in the queue, shown in an encrypted album's lightbox on B; a caption over 280 bytes refused before sending |
+| `test_px06_edit.py` | On a four-color test image, read back from the bytes to be shared: rotate right turns the colors clockwise; a keyboard crop of the top half gives the right size and colors, and the shared image's page says the same size; a 1:1 crop dragged with the mouse is square; the three sizes; Escape and Reset; "Keep the original file" disables the tools; an edited image keeps its edits in the queue |
 
 ## Output
 

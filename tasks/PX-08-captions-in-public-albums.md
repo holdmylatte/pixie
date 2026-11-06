@@ -31,7 +31,7 @@ album.
 ## What to do
 
 Decision first (the user's): do it at all, and when. Recommended (2026-11-06):
-skip for 1.3.0, and do it if people ask for captions in public albums.
+skip for the next release (1.2.0), and do it if people ask for captions in public albums.
 
 If yes:
 
@@ -58,6 +58,6 @@ lightbox. That downloads the whole image a second time to read a short string.
 
 ## Notes
 
-Before 1.3.0 this costs no extra key change (pixie_album isn't released yet).
+Before the next release (1.2.0) this costs no extra key change (pixie_album isn't released yet).
 After it, new albums get new ids. Albums of the release stay editable through
 `previous pixie_album` (AGENTS.md, "Releases").

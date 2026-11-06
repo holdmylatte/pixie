@@ -1,6 +1,6 @@
 # PX-01: "Keep this image alive" for people who view it
 
-- **Status:** done (2026-11-06; acceptance checked on two real nodes: nodetests/test_px01_keep.py; ships with 1.3.0)
+- **Status:** done (2026-11-06; acceptance checked on two real nodes: nodetests/test_px01_keep.py; ships with the next release, 1.2.0)
 - **Priority:** P1
 - **Area:** viewers, page
 - **Effort:** M
@@ -78,8 +78,8 @@ Acceptance on two real nodes: nodetests/test_px01_keep.py (2026-11-06), and the
 user kept an image on their own node (Safari) after the test-build fix. The shell
 does open the link to Pixie with its fragment (through its `navigate` message).
 
-At release: set `current pixie_image` to the built hash and move the 1.2.0 one
-to `previous pixie_image ... 1.2.0` above 1.1.0's.
+At release (1.2.0): set `current pixie_image` to the built hash and move 1.1.0's
+to `previous pixie_image <hash> 1.1.0 (e8d16b4)`.
 
 - Changing viewer.html changes pixie_image's code: do it in a release that
   already changes pixie_image, to change the keys only once.

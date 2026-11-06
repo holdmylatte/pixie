@@ -20,7 +20,7 @@ src/albums.zig      albums delegate (PX-02): one Ed25519 key per album; signs al
 src/addressed.zig   content-addressed contract logic (params = BLAKE3(state)) shared by image.zig and sealed.zig
 src/archive.zig     tar.xz -> files, strict (only the layout Pixie writes), + the canonical writer for tests
 src/common.zig      max_image, max_page, formats, hasMagic (shared; see "Gotchas")
-web/index.html      uploader: compression, packing (tar, stored xz, state), encryption, batch queue, list,
+web/index.html      uploader: editing (rotate, crop, size), compression, packing (tar, stored xz, state), encryption, batch queue, list,
                     albums (editor, signing through the albums delegate, #open=)
 web/viewer.html     public viewer template: {{file}} {{width}} {{height}} {{size}} {{kind}}, plus
                     {{views_code}} and {{pixie_app}} (filled in at build time). PINNED by pixie_image
@@ -48,7 +48,7 @@ fdev website init pixie   # once per machine: Pixie's signing key (build.zig nam
 zig build test
 zig build                 # a test build
 zig build -Drelease       # a release for the real network: fails unless release/hashes.txt matches
-nodetests/run.sh          # PX-03, PX-01, PX-02, PX-04 on real nodes on loopback (about a minute; first run sets up a venv)
+nodetests/run.sh          # PX-03, PX-01, PX-02, PX-04, PX-06 on real nodes on loopback (about a minute; first run sets up a venv)
 ```
 
 `build.zig` gives only the key's *name*; freenet-pack finds the file in the freenet
@@ -105,9 +105,13 @@ release will. On a release:
   so lists don't carry over. Keep the `pixie` signing key, freenet-zig's web
   container and the Zig version unchanged.
 
-1.1.0 (e8d16b4) was the first release. 1.2.0 changed uploads (secrets kept, one
-value per image), pixie_image and pixie_sealed (the pre-release review fixes) and
-lists 1.1.0's delegate as previous.
+1.1.0 (e8d16b4) is the only release so far: release/hashes.txt's `current` lines
+are its modules. The next release is 1.2.0 (`.version` already says so). It changes
+uploads (secrets kept, one value per image: 1.1.0's delegate becomes `previous
+uploads`), pixie_image and pixie_sealed (the pre-release review fixes, PX-01, PX-04,
+the redesign; 1.1.0's hashes become `previous` lines), and adds albums and
+pixie_album (PX-02). (Until 2026-11-06, hashes.txt listed 1.2.0 as released by
+mistake; it never was.)
 
 ## Formats (the Zig files are the source of truth)
 
@@ -310,11 +314,23 @@ the image's page. "Export list" includes album seeds (marked private).
   `{{alt}}` (the caption, or `common.default_alt`), HTML-escaped (`& < > "`,
   `common.htmlEscape` = the page's `pixieHtml`). Encrypted images carry it in the
   inner JSON, so it stays private; the encrypted viewer and the album page show it
-  (lightbox). It went in with 1.3.0 because pixie_image and pixie_sealed change
-  then anyway. The uploader turns line breaks and tabs into spaces and trims
+  (lightbox). It went in before the next release (1.2.0) because pixie_image and
+  pixie_sealed change then anyway. The uploader turns line breaks and tabs into spaces and trims
   (`pixieCaption`); the field takes one per image, per row in the queue. Not in the
   uploads list (`max_info` is 512 bytes and changing it changes the delegate) and
   not in public albums (album.json has no field for it; PX-08, waiting for the user's decision).
+- **Editing before sharing (PX-06).** Rotate, crop (free or 1:1, 4:3, 3:2, 16:9,
+  turned to the image's orientation) and size (2048 px, the default; 1280 px; full
+  size up to 4 MB) in the preview, page only, so no key changes. Edits are applied
+  while re-encoding: `editedView` gives `compress` a view that draws the turned,
+  cropped bitmap at the scale it needs, so there is no full-size copy (a 48 MP
+  photo would be 190 MB). Width and height still come from the encoded image. The
+  crop box works with a pointer (corners, and edges for a free crop) and the
+  keyboard (arrows move, Shift+arrows resize, Enter, Escape). With "Keep the
+  original file" on the tools are disabled, and turning it on drops the edits.
+  Editing a GIF re-encodes it, so it keeps only its first frame (the note says so).
+  One image at a time; an edited image keeps its edits when it joins the queue
+  (`row.edits`), but queue rows can't be edited themselves.
 - **Viewers are real HTML files, assembled at build time** by
   `tools/gen_page.zig`, because both need freenet.js (WebSocket GET for the
   encrypted one, the counter for the public one). The uploader reads them from a
@@ -517,20 +533,30 @@ the image's page. "Export list" includes album seeds (marked private).
   viewer's and the album page's checks, taken from the built pages, agree with
   `open` on 13 good and bad inner forms. On real nodes: `nodetests/test_px04_captions.py`.
   Not in Safari.
+- **Editing (PX-06, 2026-11-06):** page only; every Wasm module and pinned page
+  byte for byte as before. `nodetests/test_px06_edit.py` (Chromium on a real node)
+  with a four-color test image whose pixels are read back from the bytes to be
+  shared: rotate right gives the colors in the clockwise places, a keyboard crop
+  of the top half gives 200×150 with the right two colors and the shared image's
+  page and metadata say 200 × 150; a 1:1 crop dragged with the mouse is square;
+  2048 px / 1280 px / full on a 3000×1000 image; Escape keeps the earlier crop;
+  Reset; "Keep the original file" disables the tools and drops edits; an edited
+  image keeps its edits in the queue. Not in Safari or on a touch screen.
 - **Node tests (2026-11-06):** `nodetests/run.sh` runs the acceptance checks of
   PX-03, PX-01 and PX-02 on real Freenet nodes (freenet-bin 0.2.155 from the app)
   on loopback, a gateway with node A and node B, Pixie built with a test key and
   published on both, pages in headless Chromium: 13 checks, all passing, no node
   ERROR lines. With PX-04 (5 more: a captioned public image on the other node,
   markup as text, the default alt, an encrypted caption, queue captions in an
-  encrypted album's lightbox, a too-long caption refused) 18, all passing. Covered: 5 files at once with one not an image, links and list
+  encrypted album's lightbox, a too-long caption refused) 18, and with PX-06
+  (6 more) 24, all passing. Covered: 5 files at once with one not an image, links and list
   entries, images opening, Copy all links, one image as before; keeping an image
   shared from the other node (through the shell, with the prompt), already kept,
   your own, a non-image key refused; a public album seen on the other node, a
   fourth image after reloading, "Open its page" through Pixie, an encrypted album
   decrypted on the other node and one of its images opened with its key, "One
-  album" from the queue. Not covered: Safari, real-network latency, a 1.2.0
-  carry-over.
+  album" from the queue. Not covered: Safari, real-network latency, a carry-over
+  from 1.1.0 on the real network.
 
 - **Design pass (2026-11-06):** the album editor, the album page and the public
   viewer were restyled (no change to formats or logic). Checked: all page suites
@@ -542,7 +568,7 @@ the image's page. "Export list" includes album seeds (marked private).
   image encrypted by the page's `pixieSeal` decrypts in the new page in jsc (good,
   missing and wrong key, missing image; one request), and pixie_sealed accepts
   that state with the new pin. **pixie_sealed changes at the next release** (new
-  encrypted keys; move 1.2.0's hash to `previous pixie_sealed`).
+  encrypted keys; move 1.1.0's hash to `previous pixie_sealed`).
 
 - **Albums, step 1 (PX-02, 2026-11-06):** `src/album.zig` and its 21 tests pass
   (`zig build test`, with a stand-in pinned page); its Wasm passes the ABI check.
@@ -596,7 +622,8 @@ the image's page. "Export list" includes album seeds (marked private).
   run in a browser yet.
 
 - **Upgrades: carry-over from 1.1.0 (2026-11-06).** `zig build -Drelease`
-  passes with release/hashes.txt; the site key is unchanged (`4NMu7…`) and the
+  passed with release/hashes.txt as it was then (listing 1.2.0 as released, by
+  mistake; it now fails until the next release's lines are set); the site key is unchanged (`4NMu7…`) and the
   web container is byte-identical to the e8d16b4 build. Rebuilding e8d16b4 gives
   uploads delegate key `3Xt8s35g…` (code hash `ed3a1bcc…`), the one registered on
   the developer's node, and the page's `delegateAt` computes the same key. A

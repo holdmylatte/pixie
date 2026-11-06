@@ -1,6 +1,6 @@
 # PX-02: Albums
 
-- **Status:** done (2026-11-06; acceptance checked on two real nodes: nodetests/test_px02_albums.py; ships with 1.3.0)
+- **Status:** done (2026-11-06; acceptance checked on two real nodes: nodetests/test_px02_albums.py; ships with the next release, 1.2.0)
 - **Priority:** P1
 - **Area:** contracts, viewers, uploads delegate, page
 - **Effort:** L

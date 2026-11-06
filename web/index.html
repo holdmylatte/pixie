@@ -52,7 +52,40 @@
   .switch:focus-visible { outline: 2px solid var(--logo-soft); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) { .switch, .switch::before { transition: none; } }
   #preview { display: grid; gap: 1rem; justify-items: center; }
-  #preview canvas { max-width: 100%; border-radius: .5rem; }
+  /* editing (PX-06): the preview, the crop box over it, the tools under it */
+  .edit-stage { position: relative; max-width: 100%; line-height: 0; }
+  .edit-stage canvas { display: block; max-width: 100%; max-height: min(60vh, 420px); border-radius: .5rem; }
+  #crop { position: absolute; inset: 0; overflow: hidden; border-radius: .5rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #crop-box { position: absolute; cursor: move; touch-action: none; outline: 2px solid #fff; outline-offset: -1px;
+              box-shadow: 0 0 0 100vmax rgb(0 0 0 / .55), 0 0 0 1px rgb(0 0 0 / .35) inset;
+              background: linear-gradient(to right, transparent calc(33.33% - .5px), rgb(255 255 255 / .35) calc(33.33% - .5px) calc(33.33% + .5px), transparent calc(33.33% + .5px) calc(66.67% - .5px), rgb(255 255 255 / .35) calc(66.67% - .5px) calc(66.67% + .5px), transparent calc(66.67% + .5px)),
+                          linear-gradient(to bottom, transparent calc(33.33% - .5px), rgb(255 255 255 / .35) calc(33.33% - .5px) calc(33.33% + .5px), transparent calc(33.33% + .5px) calc(66.67% - .5px), rgb(255 255 255 / .35) calc(66.67% - .5px) calc(66.67% + .5px), transparent calc(66.67% + .5px)); }
+  #crop-box:focus { outline: none; }
+  #crop-box:focus-visible { outline: 2px solid var(--logo-soft); }
+  /* handles sit just inside the box, so none is cut off at the image's edge (where the box starts) */
+  #crop-box .h { position: absolute; width: 28px; height: 28px; display: grid; touch-action: none; }
+  #crop-box .h::after { content: ""; width: 12px; height: 12px; margin: 2px; border-radius: 3px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / .5); }
+  #crop-box .h[data-h="nw"] { left: 0; top: 0; place-items: start start; cursor: nwse-resize; }
+  #crop-box .h[data-h="ne"] { right: 0; top: 0; place-items: start end; cursor: nesw-resize; }
+  #crop-box .h[data-h="se"] { right: 0; bottom: 0; place-items: end end; cursor: nwse-resize; }
+  #crop-box .h[data-h="sw"] { left: 0; bottom: 0; place-items: end start; cursor: nesw-resize; }
+  #crop-box .h[data-h="n"] { left: calc(50% - 14px); top: 0; place-items: start center; cursor: ns-resize; }
+  #crop-box .h[data-h="s"] { left: calc(50% - 14px); bottom: 0; place-items: end center; cursor: ns-resize; }
+  #crop-box .h[data-h="e"] { right: 0; top: calc(50% - 14px); place-items: center end; cursor: ew-resize; }
+  #crop-box .h[data-h="w"] { left: 0; top: calc(50% - 14px); place-items: center start; cursor: ew-resize; }
+  #crop-box .h:is([data-h="n"], [data-h="s"])::after { width: 18px; height: 6px; }
+  #crop-box .h:is([data-h="e"], [data-h="w"])::after { width: 6px; height: 18px; }
+  #crop.fixed .h:is([data-h="n"], [data-h="s"], [data-h="e"], [data-h="w"]) { display: none; } /* a fixed shape: corners only */
+  .edit-bar { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .4rem .6rem; }
+  .edit-bar button { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; padding: .35rem .65rem; }
+  .edit-bar button svg { width: 1rem; height: 1rem; flex: none; }
+  .edit-bar button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; padding: .35rem .6rem; font-variant-numeric: tabular-nums; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-checked="true"] { background: color-mix(in srgb, var(--logo) 16%, transparent); color: inherit; box-shadow: inset 0 -2px 0 var(--logo); }
+  .seg-label { font-size: .75rem; color: var(--muted); margin-right: -.2rem; }
+  #edit-why { margin: -.4rem 0 0; }
   .caption-input { font: inherit; padding: .45rem .7rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--soft); color: inherit; }
   .caption-input:focus { outline: none; border-color: var(--logo); }
   .caption-input[aria-invalid="true"] { border-color: #e0454f; }
@@ -249,7 +282,26 @@
   </div>
 
   <section id="preview" class="card" hidden>
-    <canvas id="preview-canvas"></canvas>
+    <div class="edit-stage">
+      <canvas id="preview-canvas"></canvas>
+      <div id="crop" hidden>
+        <div id="crop-box" tabindex="0" role="group"
+             aria-label="Crop area. Drag it or its handles. Arrow keys move it, Shift with arrow keys resizes it, Enter applies, Escape cancels.">
+          <span class="h" data-h="nw"></span><span class="h" data-h="n"></span><span class="h" data-h="ne"></span><span class="h" data-h="e"></span>
+          <span class="h" data-h="se"></span><span class="h" data-h="s"></span><span class="h" data-h="sw"></span><span class="h" data-h="w"></span>
+        </div>
+      </div>
+    </div>
+    <div class="edit-bar" id="edit-bar">
+      <button id="rotate-left" title="Rotate left" aria-label="Rotate left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v5h5"/><path d="M3.5 13.5A8.5 8.5 0 1 0 6 6.6L3 9"/></svg></button>
+      <button id="rotate-right" title="Rotate right" aria-label="Rotate right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 4v5h-5"/><path d="M20.5 13.5A8.5 8.5 0 1 1 18 6.6L21 9"/></svg></button>
+      <button id="crop-toggle" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg><span>Crop</span></button>
+      <span class="seg" id="ratios" role="radiogroup" aria-label="Crop shape" hidden></span>
+      <span class="seg-label" id="size-label">Size</span>
+      <span class="seg" id="sizes" role="radiogroup" aria-labelledby="size-label"></span>
+      <button id="edit-reset" title="Undo all edits">Reset</button>
+    </div>
+    <p class="hint" id="edit-why" hidden>Turn off “Keep the original file” to edit: editing re-encodes the image.</p>
     <p id="preview-info" class="hint"></p>
     <input type="text" id="caption" class="caption-input" maxlength="280" dir="auto" autocomplete="off" aria-label="Caption"
            placeholder="Add a caption (optional): shown under the image, read out by screen readers">
@@ -860,7 +912,7 @@ let client = null;
 let uploads = null;     // the "uploads" delegate, if the node accepted it
 let albums = null;      // the "albums" delegate (album keys), if the node accepted it
 let singleFile = null;  // the one image chosen and not shared yet (the batch takes it over)
-let prepared = null;    // { bytes, mime, width, height, bitmap, note }
+let prepared = null;    // { bytes, mime, width, height, bitmap, view, note }
 let generation = 0;     // bumped per chosen file, so a slow prepare() can't overwrite a newer one
 let sharing = false;
 
@@ -868,18 +920,91 @@ function toBlob(canvas, type, quality) {
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }
 
-/** Re-encodes to WebP (JPEG if the browser can't write WebP), shrinking until it's about 1 MB. */
-async function compress(bitmap) {
-  let smallest = null;
-  for (const [side, quality] of STEPS) {
-    const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
-    const w = Math.max(1, Math.round(bitmap.width * scale));
-    const h = Math.max(1, Math.round(bitmap.height * scale));
+// ---- editing before sharing (PX-06): rotate, crop, size ----
+// Edits apply while the image is re-encoded: a "view" draws the edited image at
+// any scale ({ width, height, draw(ctx, w, h) }), so no full-size copy is made.
+// Width and height come from the encoded image, as before, so they always match
+// the file (pixie_image checks the metadata against nothing else, but the viewer
+// and albums lay images out by them).
+
+const DEFAULT_SIZE = 2048;                       // the longest side compress aims for (STEPS)
+const SIZES = [2048, 1280, "full"];              // the Size choices
+const RATIOS = { free: null, "1:1": 1, "4:3": 4 / 3, "3:2": 3 / 2, "16:9": 16 / 9 };
+const noEdits = () => ({ rotate: 0, crop: null, size: DEFAULT_SIZE });
+const isEdited = (e) => !!e && (e.rotate !== 0 || e.crop !== null || e.size !== DEFAULT_SIZE);
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+
+/**
+ * `bitmap` turned `edits.rotate` degrees clockwise (0, 90, 180, 270) and cut to
+ * `edits.crop` ({ x, y, w, h }, fractions of the turned image), as a view.
+ */
+function editedView(bitmap, edits) {
+  const turn = edits?.rotate ?? 0;
+  const rw = turn % 180 ? bitmap.height : bitmap.width;
+  const rh = turn % 180 ? bitmap.width : bitmap.height;
+  const c = edits?.crop;
+  const cx = c ? clamp(Math.round(c.x * rw), 0, rw - 1) : 0;
+  const cy = c ? clamp(Math.round(c.y * rh), 0, rh - 1) : 0;
+  const cw = c ? clamp(Math.round(c.w * rw), 1, rw - cx) : rw;
+  const ch = c ? clamp(Math.round(c.h * rh), 1, rh - cy) : rh;
+  return {
+    width: cw,
+    height: ch,
+    draw(ctx, w, h) {
+      ctx.save();
+      ctx.imageSmoothingQuality = "high";
+      ctx.scale(w / cw, h / ch);
+      ctx.translate(rw / 2 - cx, rh / 2 - cy); // the turned image's centre, in the crop's coordinates
+      ctx.rotate((turn * Math.PI) / 180);
+      ctx.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+      ctx.restore();
+    },
+  };
+}
+
+/** Draws a view (or a plain bitmap or canvas) at w × h. */
+function drawInto(src, ctx, w, h) {
+  if (src.draw) src.draw(ctx, w, h);
+  else ctx.drawImage(src, 0, 0, w, h);
+}
+
+/** The edits a quarter turn further (1: clockwise, -1: back), the crop turning with the image. */
+function rotateEdits(e, quarter) {
+  const c = e.crop;
+  const crop = !c ? null
+    : quarter > 0 ? { x: 1 - c.y - c.h, y: c.x, w: c.h, h: c.w }
+    : { x: c.y, y: 1 - c.x - c.w, w: c.h, h: c.w };
+  return { ...e, rotate: (e.rotate + (quarter > 0 ? 90 : 270)) % 360, crop };
+}
+
+/** What was changed, for the notes: "rotated, cropped, 1280 px". */
+function editsText(e) {
+  return [e.rotate ? "rotated" : "", e.crop ? "cropped" : "",
+          e.size === "full" ? "full size" : e.size !== DEFAULT_SIZE ? `${e.size} px` : ""].filter(Boolean).join(", ");
+}
+
+/**
+ * Re-encodes a view to WebP (JPEG if the browser can't write WebP). Size 2048 or
+ * 1280: the longest side at most that, shrinking until it's about 1 MB. "full":
+ * the full size (up to MAX_SIDE) while it fits in PIXIE_MAX_IMAGE, else as 2048.
+ */
+async function compress(src, size = DEFAULT_SIZE) {
+  const full = size === "full";
+  const steps = full ? [[Infinity, 0.86], [Infinity, 0.72], ...STEPS] : STEPS.map(([side, q]) => [Math.min(side, size), q]);
+  const target = full ? PIXIE_MAX_IMAGE : TARGET;
+  const longest = Math.max(src.width, src.height);
+  let smallest = null, last = "";
+  for (const [side, quality] of steps) {
+    if (`${Math.min(side, longest)} ${quality}` === last) continue; // the same as the step before
+    last = `${Math.min(side, longest)} ${quality}`;
+    const scale = Math.min(1, side / longest, MAX_SIDE / longest);
+    const w = Math.max(1, Math.round(src.width * scale));
+    const h = Math.max(1, Math.round(src.height * scale));
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext("2d");
-    ctx.drawImage(bitmap, 0, 0, w, h);
+    drawInto(src, ctx, w, h);
     let blob = await toBlob(canvas, "image/webp", quality);
     if (!blob || blob.type !== "image/webp") {
       // No WebP encoder (older Safari): JPEG, on white since JPEG has no transparency.
@@ -891,54 +1016,78 @@ async function compress(bitmap) {
     if (!blob) throw new Error("Your browser couldn't encode the image.");
     const candidate = { bytes: new Uint8Array(await blob.arrayBuffer()), mime: blob.type, width: w, height: h };
     if (!smallest || candidate.bytes.length < smallest.bytes.length) smallest = candidate;
-    if (candidate.bytes.length <= TARGET) return candidate;
+    if (candidate.bytes.length <= target) return candidate;
   }
   if (smallest.bytes.length <= PIXIE_MAX_IMAGE) return smallest;
   throw new Error(`Couldn't get this image under ${pixieSize(PIXIE_MAX_IMAGE)}.`);
 }
 
-async function prepare(file) {
+/** Reads and decodes a file: { original (bytes), originalMime (if Pixie can keep it), bitmap }. */
+async function decode(file) {
   const original = new Uint8Array(await file.arrayBuffer());
-  const originalMime = pixieSniff(original);
   let bitmap;
   try {
     bitmap = await createImageBitmap(file);
   } catch {
     throw new Error("That doesn't look like an image your browser can open.");
   }
+  return { original, originalMime: pixieSniff(original), bitmap };
+}
+
+/** Decodes and prepares a file (see prepareFrom). */
+async function prepare(file, edits = null) {
+  return prepareFrom(await decode(file), edits);
+}
+
+/**
+ * What will be shared for a decoded image: { bytes, mime, width, height, bitmap,
+ * view, note }. Edits are ignored with "Keep the original file" on (the page
+ * doesn't offer them then); with them, the image is always re-encoded.
+ */
+async function prepareFrom({ original, originalMime, bitmap }, edits = null) {
+  const plain = editedView(bitmap, null);
   const tooWide = bitmap.width > MAX_SIDE || bitmap.height > MAX_SIDE;
   const fits = originalMime && original.length <= PIXIE_MAX_IMAGE && !tooWide;
   const describe = (mime) => PIXIE_FORMATS[mime]?.toUpperCase() ?? "image";
 
   if ($("original").checked) {
-    if (fits) return { bytes: original, mime: originalMime, width: bitmap.width, height: bitmap.height, bitmap,
+    if (fits) return { bytes: original, mime: originalMime, width: bitmap.width, height: bitmap.height, bitmap, view: plain,
                        note: `Original file, unchanged: ${describe(originalMime)}, ${bitmap.width}×${bitmap.height}, ${pixieSize(original.length)}.` };
     const why = !originalMime ? "Pixie can only keep WebP, PNG, JPEG, GIF and AVIF files"
       : tooWide ? `it's over ${MAX_SIDE} px wide or high` : `it's over ${pixieSize(PIXIE_MAX_IMAGE)}`;
-    const out = await compress(bitmap);
-    return { ...out, bitmap, note: `Can't keep the original (${why}), so it was compressed: ${describe(out.mime)}, ${out.width}×${out.height}, ${pixieSize(out.bytes.length)}.` };
+    const out = await compress(plain);
+    return { ...out, bitmap, view: plain, note: `Can't keep the original (${why}), so it was compressed: ${describe(out.mime)}, ${out.width}×${out.height}, ${pixieSize(out.bytes.length)}.` };
   }
-  const gif = originalMime === "image/gif" && fits ? pixieGifStrip(original) : null;
+  const edited = isEdited(edits);
+  const gif = !edited && originalMime === "image/gif" && fits ? pixieGifStrip(original) : null;
   if (gif) {
     // Re-encoding would flatten an animation to its first frame, so only its metadata goes.
-    return { bytes: gif, mime: originalMime, width: bitmap.width, height: bitmap.height, bitmap,
+    return { bytes: gif, mime: originalMime, width: bitmap.width, height: bitmap.height, bitmap, view: plain,
              note: `GIF kept so animations keep working, without its metadata: ${bitmap.width}×${bitmap.height}, ${pixieSize(gif.length)}.` };
   }
-  const out = await compress(bitmap);
-  return { ...out, bitmap,
-           note: `${pixieSize(original.length)} → ${pixieSize(out.bytes.length)} · ${describe(out.mime)} · ${out.width}×${out.height}` };
+  const view = edited ? editedView(bitmap, edits) : plain;
+  const out = await compress(view, edits?.size ?? DEFAULT_SIZE);
+  const what = edited ? `Edited (${editsText(edits)}) · ` : "";
+  const still = edited && originalMime === "image/gif" ? " · Editing a GIF keeps only its first frame." : "";
+  return { ...out, bitmap, view,
+           note: `${what}${pixieSize(original.length)} → ${pixieSize(out.bytes.length)} · ${describe(out.mime)} · ${out.width}×${out.height}${still}` };
 }
 
-/** Draws `bitmap` into `canvas`, scaled down to fit maxW × maxH. */
-function drawScaled(canvas, bitmap, maxW, maxH) {
-  const scale = Math.min(1, maxW / bitmap.width, maxH / bitmap.height);
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+/** Draws `src` (a view or a bitmap) into `canvas`, scaled down to fit maxW × maxH. */
+function drawScaled(canvas, src, maxW, maxH) {
+  const scale = Math.min(1, maxW / src.width, maxH / src.height);
+  canvas.width = Math.max(1, Math.round(src.width * scale));
+  canvas.height = Math.max(1, Math.round(src.height * scale));
+  drawInto(src, canvas.getContext("2d"), canvas.width, canvas.height);
   return canvas;
 }
 
-const drawPreview = (bitmap) => drawScaled($("preview-canvas"), bitmap, 640, 360);
+// One image: decoded once (`single`), then prepared again after every edit.
+let single = null;        // { original, originalMime, bitmap } of singleFile
+let edits = noEdits();    // its edits
+let cropping = false;     // the crop box is up (the preview shows the whole turned image)
+let cropBefore = null;    // the crop when the box came up (Escape goes back to it)
+let cropRatio = "free";   // the crop box's shape, a key of RATIOS
 
 async function choose(file) {
   if (!file || sharing) return;
@@ -948,22 +1097,226 @@ async function choose(file) {
   $("result").hidden = true;
   $("upload").disabled = true;
   setStatus("Preparing the image…");
+  let src;
   try {
-    const ready = await prepare(file);
-    if (gen !== generation) return; // another file was chosen meanwhile
-    prepared = ready;
-    drawPreview(prepared.bitmap);
-    $("preview-info").textContent = prepared.note;
-    $("preview").hidden = false;
-    $("upload").disabled = !client;
-    setStatus(client ? "Ready to share." : "Waiting for your Freenet node…");
+    src = await decode(file);
   } catch (err) {
     if (gen !== generation) return;
     singleFile = null;
     $("preview").hidden = true;
     setStatus(err.message, true);
+    return;
+  }
+  if (gen !== generation) { src.bitmap.close?.(); return; } // another file was chosen meanwhile
+  dropSingle();
+  single = src;
+  await prepareSingle();
+}
+
+/** Forgets the one image (and its edits). */
+function dropSingle() {
+  single?.bitmap.close?.();
+  single = null;
+  edits = noEdits();
+  cropping = false;
+  cropRatio = "free";
+}
+
+/** Shows the image with its edits at once, then prepares what will be shared. */
+async function prepareSingle() {
+  if (!single) return;
+  const gen = ++generation;
+  prepared = null;
+  $("upload").disabled = true;
+  $("preview").hidden = false;
+  renderTools();
+  $("preview-info").textContent = "Preparing…";
+  try {
+    const ready = await prepareFrom(single, edits);
+    if (gen !== generation) return; // edited again, or another file
+    prepared = ready;
+    $("preview-info").textContent = ready.note;
+    $("upload").disabled = !client || cropping;
+    setStatus(client ? "Ready to share." : "Waiting for your Freenet node…");
+  } catch (err) {
+    if (gen !== generation) return;
+    $("preview-info").textContent = "";
+    setStatus(err.message, true);
   }
 }
+
+/** The preview and the tools, for the current edits. */
+function renderTools() {
+  const locked = $("original").checked;
+  $("edit-why").hidden = !locked;
+  for (const b of $("edit-bar").querySelectorAll("button")) b.disabled = locked || sharing;
+  for (const b of $("sizes").children) {
+    b.setAttribute("aria-checked", String(String(edits.size) === b.dataset.size));
+  }
+  for (const b of $("ratios").children) b.setAttribute("aria-checked", String(b.dataset.ratio === cropRatio));
+  $("ratios").hidden = !cropping;
+  $("sizes").hidden = $("size-label").hidden = cropping; // the size applies once the crop is done
+  $("crop-toggle").setAttribute("aria-pressed", String(cropping));
+  $("crop-toggle").lastChild.textContent = cropping ? "Done" : "Crop";
+  $("edit-reset").disabled ||= !isEdited(edits);
+  if (!single) return;
+  drawScaled($("preview-canvas"), editedView(single.bitmap, cropping ? { ...edits, crop: null } : edits), 1280, 720);
+  $("crop").hidden = !cropping;
+  $("crop").classList.toggle("fixed", RATIOS[cropRatio] !== null);
+  if (cropping) placeCropBox();
+}
+
+function placeCropBox() {
+  const { x, y, w, h } = edits.crop;
+  Object.assign($("crop-box").style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` });
+}
+
+/** The crop's shape in fractions of the turned image (w / h), for a shape in pixels; null for free. */
+function cropShape() {
+  const ratio = RATIOS[cropRatio];
+  if (!ratio || !single) return null;
+  const view = editedView(single.bitmap, { ...edits, crop: null });
+  const r = view.height > view.width ? 1 / ratio : ratio; // portrait images get portrait shapes
+  return r / (view.width / view.height);
+}
+
+/** The smallest crop box, in fractions: 40 CSS pixels each way on the preview (its handles still fit). */
+function cropMin() {
+  const r = $("preview-canvas").getBoundingClientRect();
+  return { w: Math.min(1, 40 / Math.max(1, r.width)), h: Math.min(1, 40 / Math.max(1, r.height)) };
+}
+
+/** The crop after dragging `mode` ("move" or a handle: n, ne, e, …) by dx, dy (fractions) from `s`. */
+function dragCrop(s, mode, dx, dy) {
+  const min = cropMin();
+  if (mode === "move") return { ...s, x: clamp(s.x + dx, 0, 1 - s.w), y: clamp(s.y + dy, 0, 1 - s.h) };
+  const west = mode.includes("w"), east = mode.includes("e"), north = mode.includes("n"), south = mode.includes("s");
+  const k = cropShape();
+  if (k === null) {
+    let { x, y, w, h } = s;
+    if (west) { x = clamp(s.x + dx, 0, s.x + s.w - min.w); w = s.x + s.w - x; }
+    if (east) w = clamp(s.w + dx, min.w, 1 - s.x);
+    if (north) { y = clamp(s.y + dy, 0, s.y + s.h - min.h); h = s.y + s.h - y; }
+    if (south) h = clamp(s.h + dy, min.h, 1 - s.y);
+    return { x, y, w, h };
+  }
+  // A fixed shape (corners only): the opposite corner stays where it is.
+  const ax = west ? s.x + s.w : s.x, ay = north ? s.y + s.h : s.y;
+  const wantW = west ? s.w - dx : s.w + dx, wantH = north ? s.h - dy : s.h + dy;
+  const room = Math.min(west ? ax : 1 - ax, (north ? ay : 1 - ay) * k);
+  const w = clamp(Math.max(wantW, wantH * k), Math.min(room, Math.max(min.w, min.h * k)), room);
+  const h = w / k;
+  return { x: west ? ax - w : ax, y: north ? ay - h : ay, w, h };
+}
+
+/** The largest box of shape k (fractions, w / h) inside `c`, centred in it. */
+function fitShape(c, k) {
+  let w = c.w, h = w / k;
+  if (h > c.h) { h = c.h; w = h * k; }
+  return { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h };
+}
+
+const FULL = { x: 0, y: 0, w: 1, h: 1 };
+
+function startCrop() {
+  cropping = true;
+  cropBefore = edits.crop;
+  cropRatio = "free";
+  edits = { ...edits, crop: edits.crop ?? { ...FULL } };
+  $("upload").disabled = true; // until the crop is done and the image prepared again
+  $("preview-info").textContent = "Drag the box or its handles, or pick a shape. Done applies the crop.";
+  renderTools();
+  $("crop-box").focus({ preventScroll: true });
+}
+
+/** Done: keeps the crop (none if it's the whole image) and prepares the image again. */
+function finishCrop() {
+  const c = edits.crop;
+  cropping = false;
+  if (c && c.x < 0.001 && c.y < 0.001 && c.w > 0.999 && c.h > 0.999) edits = { ...edits, crop: null };
+  prepareSingle();
+}
+
+function cancelCrop() {
+  cropping = false;
+  edits = { ...edits, crop: cropBefore };
+  prepareSingle();
+}
+
+let cropDrag = null; // { id, mode, x0, y0, start, W, H } while a pointer drags the box or a handle
+$("crop").addEventListener("pointerdown", (e) => {
+  if (!cropping || cropDrag) return;
+  const mode = e.target.dataset?.h ?? (e.target === $("crop-box") ? "move" : null);
+  if (!mode) return;
+  e.preventDefault();
+  $("crop-box").focus({ preventScroll: true });
+  $("crop").setPointerCapture(e.pointerId);
+  const r = $("preview-canvas").getBoundingClientRect();
+  cropDrag = { id: e.pointerId, mode, x0: e.clientX, y0: e.clientY, start: { ...edits.crop }, W: r.width, H: r.height };
+});
+$("crop").addEventListener("pointermove", (e) => {
+  if (!cropDrag || e.pointerId !== cropDrag.id) return;
+  const d = cropDrag;
+  edits = { ...edits, crop: dragCrop(d.start, d.mode, (e.clientX - d.x0) / d.W, (e.clientY - d.y0) / d.H) };
+  placeCropBox();
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  $("crop").addEventListener(type, (e) => { if (cropDrag?.id === e.pointerId) { cropDrag = null; renderTools(); } });
+}
+$("crop-box").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); finishCrop(); return; }
+  if (e.key === "Escape") { e.preventDefault(); cancelCrop(); return; }
+  const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (!dir) return;
+  e.preventDefault();
+  const s = edits.crop, step = 0.01, k = cropShape(), min = cropMin();
+  let c;
+  if (!e.shiftKey) c = dragCrop(s, "move", dir[0] * step, dir[1] * step);
+  else if (k === null) c = dragCrop(s, "se", dir[0] * step, dir[1] * step); // resize from the bottom-right corner
+  else {
+    const w = clamp(s.w + (dir[0] - dir[1]) * step, Math.max(min.w, min.h * k), Math.min(1 - s.x, (1 - s.y) * k));
+    c = { ...s, w, h: w / k };
+  }
+  edits = { ...edits, crop: c };
+  placeCropBox();
+  renderTools();
+});
+
+// The shape and size buttons, made from RATIOS and SIZES.
+for (const name of Object.keys(RATIOS)) {
+  const b = document.createElement("button");
+  b.textContent = name === "free" ? "Free" : name;
+  b.dataset.ratio = name;
+  b.setAttribute("role", "radio");
+  b.onclick = () => {
+    cropRatio = name;
+    const k = cropShape();
+    if (k !== null) edits = { ...edits, crop: fitShape(edits.crop, k) };
+    renderTools();
+    $("crop-box").focus({ preventScroll: true });
+  };
+  $("ratios").append(b);
+}
+for (const size of SIZES) {
+  const b = document.createElement("button");
+  b.textContent = size === "full" ? "Full" : `${size} px`;
+  b.title = size === "full" ? "Keep the full resolution (up to 4 MB)"
+    : size === DEFAULT_SIZE ? "Longest side up to 2048 px, about 1 MB (the default)" : `Longest side up to ${size} px: smaller and faster`;
+  b.dataset.size = String(size);
+  b.setAttribute("role", "radio");
+  b.onclick = () => { edits = { ...edits, size }; prepareSingle(); };
+  $("sizes").append(b);
+}
+$("rotate-left").onclick = () => turn(-1);
+$("rotate-right").onclick = () => turn(1);
+function turn(quarter) {
+  edits = rotateEdits(edits, quarter);
+  if (!cropping) return prepareSingle();
+  cropRatio = "free"; // a turned shape is another shape
+  renderTools();
+}
+$("crop-toggle").onclick = () => (cropping ? finishCrop() : startCrop());
+$("edit-reset").onclick = () => { edits = noEdits(); cropping = false; cropRatio = "free"; prepareSingle(); };
 
 /** Saves an entry to Pixie's list. Returns whether it worked. */
 async function saveUpload(key, secret, info) {
@@ -1050,13 +1403,14 @@ async function share() {
   const gen = generation;
   $("upload").disabled = true;
   $("cancel").disabled = true;
+  renderTools(); // no edits while it's being shared
   const encrypt = $("encrypt").checked;
   const { bytes, mime } = prepared;
   try {
     setStatus(`${encrypt ? "Encrypting and sharing" : "Sharing"} ${pixieSize(bytes.length)}…`);
     const done = await shareImage({ ...prepared, caption: pixieCaption($("caption").value) }, encrypt);
     showResult({ ...done, preview: encrypt ? URL.createObjectURL(new Blob([bytes], { type: mime })) : null });
-    if (gen === generation) { $("preview").hidden = true; singleFile = null; $("caption").value = ""; markCaption($("caption")); }
+    if (gen === generation) { $("preview").hidden = true; singleFile = null; dropSingle(); $("caption").value = ""; markCaption($("caption")); }
     setStatus(done.confirmed ? "Shared." : "Your node hasn't confirmed the upload yet; it may still be finishing.", !done.confirmed);
     await refreshUploadsNoting();
   } catch (err) {
@@ -1065,6 +1419,7 @@ async function share() {
   } finally {
     sharing = false;
     $("cancel").disabled = false;
+    renderTools();
   }
 }
 
@@ -1185,7 +1540,8 @@ const BATCH_OPEN = ["waiting", "preparing", "ready"]; // states "Share all" pick
 // row: { file, li, state: waiting|preparing|ready|sharing|shared|failed,
 //        gen (bumped to drop a prepare() in flight), item (prepared, without the bitmap),
 //        thumb (canvas), error, failedAt: prepare|share, result (from shareImage), go (in the current run),
-//        caption (its own input, kept across renders; read when the row is shared) }
+//        caption (its own input, kept across renders; read when the row is shared),
+//        edits (rotate/crop/size, PX-06: only the image that was edited before the queue opened) }
 let batch = [];
 let batchRun = null;   // { encrypt } while "Share all" runs
 let batchWake = null;  // resolves the run's wait for a row to be prepared
@@ -1222,20 +1578,23 @@ function addFiles(list) {
   if (!files.length || (sharing && !batch.length)) return; // one image is being shared: as before, wait for it
   if (!batch.length && files.length === 1) { choose(files[0]); return; }
   const firstCaption = !batch.length && singleFile ? $("caption").value : "";
+  const firstEdits = !batch.length && singleFile && isEdited(edits) && !$("original").checked ? { ...edits } : null;
   if (!batch.length && singleFile) files.unshift(singleFile); // the image already chosen joins them, caption and all
   $("caption").value = "";
   markCaption($("caption"));
   // Leave the one-image view.
   generation++;
   singleFile = null;
+  dropSingle();
   prepared = null;
   $("preview").hidden = true;
   $("result").hidden = true;
   const room = MAX_BATCH - batch.length;
   for (const file of files.slice(0, room)) {
     const row = { file, li: document.createElement("li"), state: "waiting", gen: 0, item: null, thumb: null,
-                  error: "", failedAt: null, result: null, go: false, caption: captionInput() };
+                  error: "", failedAt: null, result: null, go: false, caption: captionInput(), edits: null };
     if (batch.length === 0 && firstCaption) { row.caption.value = firstCaption; markCaption(row.caption); }
+    if (batch.length === 0 && firstEdits) row.edits = firstEdits; // with "Keep the original file" turned on later, ignored
     batch.push(row);
     renderRow(row);
   }
@@ -1258,8 +1617,8 @@ async function prepareBatch() {
       renderBatch();
       let ready = null, error = "";
       try {
-        const { bitmap, ...item } = await prepare(row.file);
-        ready = { item, thumb: drawScaled(document.createElement("canvas"), bitmap, 112, 112) };
+        const { bitmap, view, ...item } = await prepare(row.file, row.edits);
+        ready = { item, thumb: drawScaled(document.createElement("canvas"), view, 112, 112) };
         bitmap.close?.();
       } catch (err) { error = err.message; }
       if (row.gen !== gen || !batch.includes(row)) continue; // removed, or to be prepared again
@@ -2368,13 +2727,16 @@ updateDropHint();
 $("original").onchange = () => {
   updateDropHint();
   if (batch.length) reprepareBatch();
-  else if (singleFile && !$("preview").hidden) choose(singleFile);
+  else if (single && !$("preview").hidden) {
+    if ($("original").checked) { edits = noEdits(); cropping = false; cropRatio = "free"; } // no edits on an original
+    prepareSingle();
+  }
 };
 $("encrypt").onchange = () => { $("upload").textContent = $("encrypt").checked ? "Encrypt and share" : "Share on Freenet"; renderBatch(); };
 $("upload").onclick = share;
 $("caption").oninput = () => markCaption($("caption"));
 $("caption").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && !$("upload").disabled) { e.preventDefault(); share(); } };
-$("cancel").onclick = () => { generation++; $("preview").hidden = true; prepared = null; singleFile = null; $("caption").value = ""; markCaption($("caption")); setStatus(client ? "Ready." : ""); $("file").click(); };
+$("cancel").onclick = () => { generation++; $("preview").hidden = true; prepared = null; singleFile = null; dropSingle(); $("caption").value = ""; markCaption($("caption")); setStatus(client ? "Ready." : ""); $("file").click(); };
 $("batch-share").onclick = shareBatch;
 $("batch-clear").onclick = clearBatch;
 $("batch-copy").onclick = copyAllLinks;
@@ -2410,7 +2772,7 @@ $("transfer-close").onclick = () => { $("transfer").hidden = true; $("transfer-t
         if (s === "open" && lost) { lost = false; setStatus("Reconnected."); }
       },
     });
-    $("upload").disabled = !prepared;
+    $("upload").disabled = !prepared || cropping;
     renderBatch();
     if (batch.length && !batchPreparing) setStatus(...batchStatus());
     else if (!batch.length) setStatus(prepared ? "Ready to share." : "Ready.");

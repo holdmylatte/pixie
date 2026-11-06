@@ -1,11 +1,11 @@
 # PX-04: Captions and alt text
 
-- **Status:** done (2026-11-06; acceptance checked on two real nodes: nodetests/test_px04_captions.py; ships with 1.3.0)
+- **Status:** done (2026-11-06; acceptance checked on two real nodes: nodetests/test_px04_captions.py; ships with the next release, 1.2.0)
 - **Priority:** P2
 - **Area:** contracts, viewers, page
 - **Effort:** M
 - **Depends on:** nothing
-- **Changes keys:** new public images (metadata format and pinned viewer), new encrypted images (pinned viewer); both change in 1.3.0 anyway
+- **Changes keys:** new public images (metadata format and pinned viewer), new encrypted images (pinned viewer); both change in the next release (1.2.0) anyway
 
 ## Problem
 
@@ -50,7 +50,7 @@ keys only once.
 
 ## Done (2026-11-06)
 
-Decided: encrypted captions now, not later. pixie_sealed changes in 1.3.0 anyway
+Decided: encrypted captions now, not later. pixie_sealed changes in the next release (1.2.0) anyway
 (the restyled viewer), so the caption in the inner JSON costs no extra key change.
 
 - **Format:** optional `"caption"` (≤ 280 bytes of UTF-8, no control characters,
