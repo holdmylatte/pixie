@@ -81,7 +81,8 @@ Issues and pull requests are welcome. Planned work is in
   counter.
 - Images up to 4 MiB: WebP, PNG, JPEG, GIF or AVIF.
 - Freenet doesn't guarantee storage. Pixie keeps your recent uploads alive while
-  it's open.
+  it's open. People who like a public image can help: **Keep this image on your
+  node** on its page adds it to their own Pixie, which then hosts it too.
 
 ## For other apps
 

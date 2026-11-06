@@ -21,7 +21,7 @@ public viewer.
 
 | ID | Task | Priority | Status | Area | Effort | Changes keys |
 |---|---|---|---|---|---|---|
-| [PX-01](PX-01-keep-alive-for-viewers.md) | "Keep this image alive" for people who view it | P1 | open | viewers, page | M | new public images |
+| [PX-01](PX-01-keep-alive-for-viewers.md) | "Keep this image alive" for people who view it | P1 | in progress | viewers, page | M | new public images |
 | [PX-02](PX-02-albums.md) | Albums | P1 | open | contracts, viewers, uploads delegate, page | L | new contract |
 | [PX-03](PX-03-share-several-at-once.md) | Share several images at once | P1 | in progress | page | S–M | no |
 | [PX-04](PX-04-captions-and-alt-text.md) | Captions and alt text | P2 | open | contracts, viewers, page | M | new public images |

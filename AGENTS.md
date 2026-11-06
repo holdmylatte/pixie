@@ -25,7 +25,8 @@ web/sealed.html     encrypted viewer (no placeholders: identical for every encry
 tools/gen_page.zig  build step: viewers + freenet.js -> JSON block in the uploader page, and the
                     generated modules `sealed_viewer` (`blake3`, `page`) that pixie_sealed imports
                     and `public_viewer` (`template`) that pixie_image imports
-tools/release.zig   build step: the built modules against release/hashes.txt, and previous-uploads.js for the page
+tools/release.zig   build step: the built modules against release/hashes.txt, and previous.js for the page
+                    (earlier uploads delegates and pixie_image builds)
 release/hashes.txt  the code hash of each module as released, and the earlier uploads delegates (newest first)
 build.zig           addContract x3, addDelegate, gen step, release step, addWebApp, addTests (+ tool tests)
 ```
@@ -67,6 +68,11 @@ release will. On a release:
   `previous` line for a build users may still have.
 - **pixie_image, pixie_sealed:** images shared from then on get new keys; old
   links keep working (each image carries its own code). Update the `current` line.
+  For pixie_image, also move the old hash to a `previous pixie_image <hash> <note>`
+  line (newest first): "Keep this image" accepts only images whose id it can
+  recompute from a known pixie_image code hash, so a missing line means images of
+  that release can't be kept. A test build lists the released one first, like
+  uploads.
 - **pixie_views:** new public images count under the new code; the list then
   shows no count for older ones (their pages still count). Update the line if
   that's acceptable.
@@ -194,6 +200,19 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
   is removed. A public image shared before has the same key (same bytes), so an
   existing confirmed entry is never overwritten with a pending one or removed. Entries from the delegate and from imports are validated
   (`cleanInfo`, key and secret regexes) before they reach the DOM.
+- **"Keep this image" (PX-01).** The public viewer links to
+  `/v1/contract/web/{{pixie_app}}/#keep=<its key>` (built in JS from the "Share
+  your own images" link, since the gen tool allows `{{pixie_app}}` once). Pixie
+  (`checkKeep`) GETs the key and accepts it only if BLAKE3(code hash || BLAKE3(state))
+  equals the key for this build's pixie_image or one in `PIXIE_PREVIOUS_IMAGES`
+  (previous.js): anyone can write a `#keep=` link, and this way neither the link
+  nor the node can pass off another contract. It shows the image and asks; on yes
+  it saves the entry with `"k":1` (kept, someone else's image) and subscribes. Kept
+  entries are labelled "Kept" and have their own keep-alive budget
+  (`KEEP_ALIVE_KEPT` = 5, after your own `KEEP_ALIVE` = 10). The delegate treats
+  info as opaque, so `k` needed no delegate change; older pages drop it in
+  `cleanInfo` and show a kept image as an upload. Public images only: an encrypted
+  one would need its secret in the link and a change to the pinned encrypted viewer.
 - **Viewers are real HTML files, assembled at build time** by
   `tools/gen_page.zig`, because both need freenet.js (WebSocket GET for the
   encrypted one, the counter for the public one). The uploader reads them from a
@@ -332,6 +351,17 @@ hash (BLAKE3 of pixie_views.wasm) in place of `{{views_code}}` at build time.
   the node's origin and `blob:`), `crypto.subtle` in the sandboxed iframe,
   fragment forwarding (the shell source says yes), the viewers' WebSocket
   requests.
+
+- **"Keep this image" (PX-01, 2026-11-06):** not released (pixie_image changes;
+  `zig build -Drelease` stops on it until `current pixie_image` is updated). Checked
+  in jsc against the real freenet.js and a fake node: asking, saving as kept,
+  subscribing, already kept / own image, an image of the 1.1.0 pixie_image, and
+  refusals (another contract's state, pixie_sealed, a node answering with another
+  image's state, garbage, not found, malformed keys, a stale check). The viewer
+  script builds the right link. States packed by the page's `pixiePack` with the new
+  template (24 B to 4 MiB) are accepted by `image.parse`, so `pixieFill` and
+  `renderViewer` still agree. Not run in a browser or on a node; the shell's
+  handling of a link into another web app with a fragment is still unverified.
 
 - **Several images at once (PX-03, 2026-11-06):** the queue in web/index.html was
   run in jsc only (the built page's script with a fake DOM and node; `prepare` and

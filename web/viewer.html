@@ -27,7 +27,7 @@
     <span>Page</span><input id="page" readonly><button data-copy="page">Copy</button>
     <span>Raw image</span><input id="raw" readonly><button data-copy="raw">Copy</button>
   </div>
-  <p class="meta"><a href="/v1/contract/web/{{pixie_app}}/">Share your own images with Pixie</a></p>
+  <p class="meta"><span id="keep" hidden><a id="keep-link" title="Your node keeps hosting it while your Pixie is open">Keep this image on your node</a> · </span><a id="pixie" href="/v1/contract/web/{{pixie_app}}/">Share your own images with Pixie</a></p>
 </main>
 <script src="pixie:freenet.js"></script>
 <script>
@@ -46,6 +46,11 @@ const MAX_VIEWS = 10000;             // max_tokens in src/views.zig
   document.getElementById("page").value = base;
   document.getElementById("raw").value = base + "{{file}}";
   document.getElementById("links").hidden = false;
+  // Your Pixie asks first, then keeps this image in your list and hosts it.
+  if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(p[4])) {
+    document.getElementById("keep-link").href = document.getElementById("pixie").getAttribute("href") + "#keep=" + p[4];
+    document.getElementById("keep").hidden = false;
+  }
   for (const b of document.querySelectorAll("button[data-copy]")) {
     b.onclick = () => {
       const input = document.getElementById(b.dataset.copy);

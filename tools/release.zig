@@ -1,20 +1,21 @@
 //! pixie-release: checks the built modules against release/hashes.txt and
-//! writes previous-uploads.js for the uploader page. Run by `zig build`.
+//! writes previous.js for the uploader page. Run by `zig build`.
 //!
 //!   pixie-release (release|test) <hashes.txt> <out.js> <name>=<module.wasm>...
 //!
 //! A module's Freenet key is a hash of its Wasm, so a changed module is a new
 //! contract or delegate (AGENTS.md, "Releases"). hashes.txt records each
 //! module's code hash as released on the real network (`current <name>
-//! <hash>`), and the uploads delegates of earlier releases, newest first
-//! (`previous uploads <hash> <note>`).
+//! <hash>`), and the uploads delegates and pixie_image contracts of earlier
+//! releases, newest first (`previous uploads|pixie_image <hash> <note>`).
 //!
 //! A release build (`zig build -Drelease`) fails when a module doesn't match
 //! its `current` line, and says what the change means, so no release changes a
-//! key by accident. A test build doesn't check; if its uploads delegate isn't
-//! the released one, the released one is listed first among the previous ones,
-//! so a test build carries lists over the way the release will. The uploader
-//! page asks the previous delegates for their entries (`carryOver`).
+//! key by accident. A test build doesn't check; if its uploads delegate (or
+//! pixie_image) isn't the released one, the released one is listed first among
+//! the previous ones, so a test build behaves the way the release will. The
+//! uploader page asks the previous delegates for their entries (`carryOver`),
+//! and accepts images made by any of the pixie_image builds ("Keep this image").
 
 const std = @import("std");
 const Io = std.Io;
@@ -23,11 +24,22 @@ const Blake3 = std.crypto.hash.Blake3;
 
 const Hex = [64]u8;
 
+/// The modules that can have `previous` lines, and the list each one becomes in previous.js.
+const with_previous = [_]struct { name: []const u8, js: []const u8, about: []const u8 }{
+    .{ .name = "uploads", .js = "PIXIE_PREVIOUS_UPLOADS", .about = "uploads delegates (the page carries their entries over: carryOver)" },
+    .{ .name = "pixie_image", .js = "PIXIE_PREVIOUS_IMAGES", .about = "pixie_image contracts (the page accepts their images for \"Keep this image\")" },
+};
+
 const Registry = struct {
     current: std.StringArrayHashMapUnmanaged(Hex) = .empty,
-    /// Newest first, as in the file.
-    previous: std.ArrayList(Hex) = .empty,
+    /// Per module in `with_previous`, newest first, as in the file.
+    previous: [with_previous.len]std.ArrayList(Hex) = @splat(.empty),
 };
+
+fn previousIndex(name: []const u8) ?usize {
+    for (with_previous, 0..) |m, i| if (std.mem.eql(u8, m.name, name)) return i;
+    return null;
+}
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -46,21 +58,21 @@ pub fn main(init: std.process.Init) !void {
 
     var ok = true;
     var names: std.ArrayList([]const u8) = .empty;
-    var built_uploads: ?Hex = null;
+    var built: [with_previous.len]?Hex = @splat(null);
     for (args[4..]) |arg| {
         const eq = std.mem.indexOfScalar(u8, arg, '=') orelse return error.InvalidArgs;
         const name = arg[0..eq];
         try names.append(arena, name);
         const wasm = try Io.Dir.cwd().readFileAlloc(init.io, arg[eq + 1 ..], arena, .limited(64 * 1024 * 1024));
-        const built = codeHash(wasm);
-        if (std.mem.eql(u8, name, "uploads")) built_uploads = built;
+        const hash = codeHash(wasm);
+        if (previousIndex(name)) |i| built[i] = hash;
         const released = reg.current.get(name);
-        if (released != null and std.mem.eql(u8, &built, &released.?)) continue;
+        if (released != null and std.mem.eql(u8, &hash, &released.?)) continue;
         if (!release) continue; // a test build: silent (Zig shows any output as a failed step)
         if (released) |r| {
-            std.debug.print("\n{s} changed: built {s}, released {s}.\n{s}\n", .{ name, &built, &r, meaning(name) });
+            std.debug.print("\n{s} changed: built {s}, released {s}.\n{s}\n", .{ name, &hash, &r, meaning(name) });
         } else {
-            std.debug.print("{s}: no `current {s}` line. Add `current {s} {s}`.\n", .{ registry_path, name, name, &built });
+            std.debug.print("{s}: no `current {s}` line. Add `current {s} {s}`.\n", .{ registry_path, name, name, &hash });
         }
         ok = false;
     }
@@ -77,28 +89,25 @@ pub fn main(init: std.process.Init) !void {
         std.process.exit(1);
     }
 
-    try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = args[3], .data = try previousJs(arena, reg, built_uploads) });
+    try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = args[3], .data = try previousJs(arena, reg, built) });
 }
 
-/// previous-uploads.js: the earlier uploads delegates, newest first. A test
-/// build whose delegate isn't the released one gets the released one first.
-fn previousJs(gpa: Allocator, reg: Registry, built_uploads: ?Hex) ![]u8 {
-    var previous: std.ArrayList(Hex) = .empty;
-    if (reg.current.get("uploads")) |u| {
-        if (built_uploads != null and !std.mem.eql(u8, &built_uploads.?, &u)) try previous.append(gpa, u);
-    }
-    try previous.appendSlice(gpa, reg.previous.items);
-
+/// previous.js: per module in `with_previous`, the code hashes of earlier
+/// releases, newest first. A test build whose module isn't the released one
+/// gets the released one first.
+fn previousJs(gpa: Allocator, reg: Registry, built: [with_previous.len]?Hex) ![]u8 {
     var out: Io.Writer.Allocating = .init(gpa);
-    try out.writer.writeAll(
-        \\// Generated by tools/release.zig from release/hashes.txt: the code hashes of the
-        \\// uploads delegates of earlier releases, newest first. The page carries their
-        \\// entries over (carryOver in index.html).
-        \\const PIXIE_PREVIOUS_UPLOADS = [
-        \\
-    );
-    for (previous.items) |h| try out.writer.print("  \"{s}\",\n", .{&h});
-    try out.writer.writeAll("];\n");
+    try out.writer.writeAll("// Generated by tools/release.zig from release/hashes.txt: code hashes of earlier releases, newest first.\n");
+    for (with_previous, 0..) |m, i| {
+        var previous: std.ArrayList(Hex) = .empty;
+        if (reg.current.get(m.name)) |released| {
+            if (built[i] != null and !std.mem.eql(u8, &built[i].?, &released)) try previous.append(gpa, released);
+        }
+        try previous.appendSlice(gpa, reg.previous[i].items);
+        try out.writer.print("\n// The {s}.\nconst {s} = [\n", .{ m.about, m.js });
+        for (previous.items) |h| try out.writer.print("  \"{s}\",\n", .{&h});
+        try out.writer.writeAll("];\n");
+    }
     return out.written();
 }
 
@@ -173,19 +182,20 @@ fn parse(gpa: Allocator, text: []const u8) !Registry {
                 return error.InvalidRegistry;
             }
             entry.value_ptr.* = hash;
-        } else if (std.mem.eql(u8, kind, "previous") and std.mem.eql(u8, name, "uploads")) {
-            for (reg.previous.items) |h| if (std.mem.eql(u8, &h, &hash)) {
-                complain("line {d}: this previous uploads delegate is listed twice\n", .{number});
+        } else if (std.mem.eql(u8, kind, "previous") and previousIndex(name) != null) {
+            const list = &reg.previous[previousIndex(name).?];
+            for (list.items) |h| if (std.mem.eql(u8, &h, &hash)) {
+                complain("line {d}: this previous {s} is listed twice\n", .{ number, name });
                 return error.InvalidRegistry;
             };
-            try reg.previous.append(gpa, hash);
+            try list.append(gpa, hash);
         } else {
-            complain("line {d}: expected `current <name> <hash>` or `previous uploads <hash> <note>`\n", .{number});
+            complain("line {d}: expected `current <name> <hash>` or `previous uploads|pixie_image <hash> <note>`\n", .{number});
             return error.InvalidRegistry;
         }
     }
-    if (reg.current.get("uploads")) |u| for (reg.previous.items) |h| if (std.mem.eql(u8, &h, &u)) {
-        complain("the current uploads delegate is also listed as a previous one\n", .{});
+    for (with_previous, 0..) |m, i| if (reg.current.get(m.name)) |c| for (reg.previous[i].items) |h| if (std.mem.eql(u8, &h, &c)) {
+        complain("the current {s} is also listed as a previous one\n", .{m.name});
         return error.InvalidRegistry;
     };
     return reg;
@@ -197,26 +207,32 @@ test "parse: current and previous lines, comments, mistakes" {
     const a = arena.allocator();
     const h1: [64]u8 = @splat('1');
     const h2: [64]u8 = @splat('2');
-    const reg = try parse(a, "# released\ncurrent uploads " ++ h1 ++ "\n\nprevious uploads " ++ h2 ++ " 1.0.0\n");
+    const reg = try parse(a, "# released\ncurrent uploads " ++ h1 ++ "\n\nprevious uploads " ++ h2 ++ " 1.0.0\nprevious pixie_image " ++ h1 ++ " 1.0.0\n");
     try std.testing.expectEqualStrings(&h1, &reg.current.get("uploads").?);
-    try std.testing.expectEqual(1, reg.previous.items.len);
+    try std.testing.expectEqual(1, reg.previous[previousIndex("uploads").?].items.len);
+    try std.testing.expectEqual(1, reg.previous[previousIndex("pixie_image").?].items.len);
     try std.testing.expectError(error.InvalidRegistry, parse(a, "current uploads " ++ @as([64]u8, @splat('A')) ++ "\n"));
     try std.testing.expectError(error.InvalidRegistry, parse(a, "current uploads " ++ h1 ++ "\ncurrent uploads " ++ h2 ++ "\n"));
     try std.testing.expectError(error.InvalidRegistry, parse(a, "current uploads " ++ h1 ++ "\nprevious uploads " ++ h1 ++ "\n"));
-    try std.testing.expectError(error.InvalidRegistry, parse(a, "previous pixie_image " ++ h1 ++ "\n"));
+    try std.testing.expectError(error.InvalidRegistry, parse(a, "previous pixie_sealed " ++ h1 ++ "\n"));
+    try std.testing.expectError(error.InvalidRegistry, parse(a, "previous pixie_image " ++ h1 ++ "\nprevious pixie_image " ++ h1 ++ "\n"));
+    try std.testing.expectError(error.InvalidRegistry, parse(a, "current pixie_image " ++ h1 ++ "\nprevious pixie_image " ++ h1 ++ "\n"));
 }
 
-test "previousJs: newest first, and the released delegate first in a test build" {
+test "previousJs: newest first, and the released module first in a test build" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const h1: [64]u8 = @splat('1');
     const h2: [64]u8 = @splat('2');
     const h3: [64]u8 = @splat('3');
-    const reg = try parse(a, "current uploads " ++ h1 ++ "\nprevious uploads " ++ h2 ++ "\n");
-    const js = try previousJs(a, reg, h1); // the released build
+    const h4: [64]u8 = @splat('4');
+    const reg = try parse(a, "current uploads " ++ h1 ++ "\nprevious uploads " ++ h2 ++ "\ncurrent pixie_image " ++ h3 ++ "\n");
+    const js = try previousJs(a, reg, .{ h1, h3 }); // the released build
     try std.testing.expect(std.mem.indexOf(u8, js, &h1) == null);
-    try std.testing.expect(std.mem.indexOf(u8, js, "  \"" ++ h2 ++ "\",\n];\n") != null);
-    const test_js = try previousJs(a, reg, h3); // a changed delegate
-    try std.testing.expect(std.mem.indexOf(u8, test_js, "  \"" ++ h1 ++ "\",\n  \"" ++ h2 ++ "\",\n];\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, js, "PIXIE_PREVIOUS_UPLOADS = [\n  \"" ++ h2 ++ "\",\n];\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, js, "PIXIE_PREVIOUS_IMAGES = [\n];\n") != null);
+    const test_js = try previousJs(a, reg, .{ h4, h4 }); // both changed
+    try std.testing.expect(std.mem.indexOf(u8, test_js, "PIXIE_PREVIOUS_UPLOADS = [\n  \"" ++ h1 ++ "\",\n  \"" ++ h2 ++ "\",\n];\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, test_js, "PIXIE_PREVIOUS_IMAGES = [\n  \"" ++ h3 ++ "\",\n];\n") != null);
 }

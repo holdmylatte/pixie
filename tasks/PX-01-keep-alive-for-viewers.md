@@ -1,6 +1,6 @@
 # PX-01: "Keep this image alive" for people who view it
 
-- **Status:** open
+- **Status:** in progress (built, not released: waits for a release that changes pixie_image)
 - **Priority:** P1
 - **Area:** viewers, page
 - **Effort:** M
@@ -56,6 +56,28 @@ Viewers have no way to help.
   AGENTS.md, "Gotchas").
 
 ## Notes
+
+**Done so far (2026-11-06).** Release option 3: built now, released when the
+next release changes pixie_image anyway (PX-04/PX-07 also change the viewer).
+
+- Viewer: "Keep this image on your node" next to "Share your own images",
+  shown only by JS and only for a well-formed key.
+- Pixie: `checkKeep`, `keptInfo`, `keepIt`, the "Keep this image" card. The key
+  is accepted only if BLAKE3(code hash || BLAKE3(state)) equals it for this
+  build's pixie_image or an earlier one (not the node's word). Kept entries:
+  `"k":1`, labelled "Kept", their own keep-alive budget of 5.
+- release/hashes.txt: `previous pixie_image <hash> <note>` lines (1.1.0's added);
+  tools/release.zig writes them to previous.js (renamed from
+  previous-uploads.js) as `PIXIE_PREVIOUS_IMAGES`, the released one first in a
+  test build.
+
+Verified in jsc and with `image.parse` (see AGENTS.md, "Verification status").
+Still to do: on two nodes, open a public image on node B and press Keep
+(the first acceptance criterion); check that the node's shell opens the link to
+Pixie with its fragment.
+
+At release: set `current pixie_image` to the built hash and move the 1.2.0 one
+to `previous pixie_image ... 1.2.0` above 1.1.0's.
 
 - Changing viewer.html changes pixie_image's code: do it in a release that
   already changes pixie_image, to change the keys only once.

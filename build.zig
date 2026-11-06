@@ -44,9 +44,9 @@ pub fn build(b: *std.Build) void {
     const sealed = sealedContract(b, dep, pages.sealed_viewer);
 
     // Every module against release/hashes.txt (a changed module is a new key;
-    // AGENTS.md, "Releases"), and the uploads delegates of earlier releases
-    // for the page, which carries their entries over. Only a release build
-    // fails on a difference.
+    // AGENTS.md, "Releases"), and for the page the uploads delegates of earlier
+    // releases (it carries their entries over) and their pixie_image contracts
+    // (it accepts their images to keep). Only a release build fails on a difference.
     const release_tool = b.addExecutable(.{ .name = "pixie-release", .root_module = b.createModule(.{
         .root_source_file = b.path("tools/release.zig"),
         .target = b.graph.host,
@@ -54,7 +54,7 @@ pub fn build(b: *std.Build) void {
     const release = b.addRunArtifact(release_tool);
     release.addArg(if (is_release) "release" else "test");
     release.addFileArg(b.path("release/hashes.txt"));
-    const previous_uploads = release.addOutputFileArg("previous-uploads.js");
+    const previous = release.addOutputFileArg("previous.js");
     release.addArtifactArg2(uploads, .{ .prefix = "uploads=" });
     for ([_]*std.Build.Step.Compile{ image, sealed, views }) |c| release.addArtifactArg2(c, .{ .prefix = b.fmt("{s}=", .{c.name}) });
 
@@ -66,7 +66,7 @@ pub fn build(b: *std.Build) void {
         .signing_key = signing_key,
         .delegates = &.{uploads},
         .contracts = &.{ image, sealed, views },
-        .files = &.{.{ .name = "previous-uploads.js", .path = previous_uploads }},
+        .files = &.{.{ .name = "previous.js", .path = previous }},
     });
     release.addArtifactArg2(app.contract, .{ .prefix = "site=" });
     b.getInstallStep().dependOn(&release.step);

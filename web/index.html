@@ -32,6 +32,10 @@
   button:disabled { opacity: .5; cursor: not-allowed; }
   button.small { font-size: .8rem; padding: .25rem .6rem; }
   .card { border: 1px solid var(--line); border-radius: .75rem; padding: 1.25rem; }
+  #keep { display: grid; gap: .75rem; justify-items: center; text-align: center; }
+  #keep h2, #keep p { margin: 0; }
+  #keep img { display: block; max-width: 100%; max-height: 260px; border-radius: .5rem; }
+  #keep-text.error { color: #e0454f; }
   #drop { border: 2px dashed var(--line); border-radius: .75rem; padding: 2.5rem 1rem; text-align: center; cursor: pointer; }
   #drop.over, #drop:focus-visible { border-color: var(--accent); background: var(--soft); outline: none; }
   #drop p { margin: .25rem 0; }
@@ -117,6 +121,17 @@
     <p>Share images on Freenet: public with a page and a raw image link, or encrypted so only people with the link can see them.</p>
   </header>
 
+  <section id="keep" class="card" hidden aria-live="polite">
+    <h2>Keep this image</h2>
+    <a id="keep-open" hidden><img id="keep-img" alt="The image you were asked to keep"></a>
+    <p id="keep-meta" class="hint" hidden></p>
+    <p id="keep-text"></p>
+    <div class="row">
+      <button id="keep-yes" class="primary" hidden>Keep it</button>
+      <button id="keep-no">No thanks</button>
+    </div>
+  </section>
+
   <section id="drop" tabindex="0" role="button" aria-label="Choose images">
     <p><strong>Drop images here</strong>, paste them, or click to choose</p>
     <p class="hint" id="drop-hint"></p>
@@ -189,10 +204,10 @@
 
 <!-- pixie:templates -->
 <script src="freenet.js"></script>
-<script src="previous-uploads.js"></script>
+<script src="previous.js"></script>
 <script>
 "use strict";
-const { blake3, base58Decode, bytesToHex } = FreenetClient.util;
+const { blake3, base58Decode, bytesToHex, hexToBytes } = FreenetClient.util;
 
 // ---- packing: builds image states (keep in sync with src/image.zig and src/sealed.zig) ----
 
@@ -471,6 +486,7 @@ function pixieConcat(parts) {
 const TARGET = 1024 * 1024;  // aim for about 1 MB
 const STEPS = [[2048, 0.82], [2048, 0.7], [1600, 0.7], [1280, 0.6], [1024, 0.5]]; // [longest side, quality]
 const KEEP_ALIVE = 10;       // re-subscribe to this many recent uploads while the page is open
+const KEEP_ALIVE_KEPT = 5;   // and to this many of the most recently kept images (someone else's)
 const MAX_VIEWS = 10000;     // max_tokens in src/views.zig
 const MAX_SIDE = 16384;      // max_side in src/image.zig
 const MAX_INFO = 512;        // max_info in src/uploads.zig
@@ -1077,7 +1093,7 @@ let keptAlive = false;
 // ---- upgrades: the lists of earlier releases ----
 
 /**
- * The uploads delegates of earlier releases (previous-uploads.js, made from
+ * The uploads delegates of earlier releases (previous.js, made from
  * release/hashes.txt, newest first). A new build of the delegate starts empty,
  * but the earlier ones are still on the node and still answer Pixie (same id),
  * so their entries are copied into this one, secrets included. This runs on
@@ -1121,6 +1137,7 @@ function cleanInfo(x) {
   if (typeof x.f === "string" && /^image\.[a-z]+$/.test(x.f)) info.f = x.f;
   if (x.e === 1) info.e = 1;
   if (x.p === 1) info.p = 1;
+  if (x.k === 1) info.k = 1; // kept: someone else's image this node hosts ("Keep this image")
   return info;
 }
 
@@ -1180,7 +1197,7 @@ async function refreshUploads() {
     const sub = document.createElement("div");
     sub.className = "sub";
     const date = document.createElement("span");
-    date.textContent = [info.t ? new Date(info.t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "",
+    date.textContent = [info.k ? "Kept" : "", info.t ? new Date(info.t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "",
                         info.p ? "upload not confirmed" : ""].filter(Boolean).join(" · ");
     const views = document.createElement("span");
     sub.append(date, views);
@@ -1213,9 +1230,106 @@ async function refreshUploads() {
     }
     if (!keptAlive) {
       keptAlive = true;
-      for (const { key } of items.slice(0, KEEP_ALIVE)) await client.contractAt(key).subscribe(() => {}).catch(() => {});
+      // Your own uploads first; kept images have a smaller budget of their own.
+      const alive = [...items.filter((it) => !it.info.k).slice(0, KEEP_ALIVE), ...items.filter((it) => it.info.k).slice(0, KEEP_ALIVE_KEPT)];
+      for (const { key } of alive) await client.contractAt(key).subscribe(() => {}).catch(() => {});
     }
   })();
+}
+
+// ---- "Keep this image" (PX-01) ----
+// A public viewer links here with #keep=<its key>, so people who like an image
+// can have their node host it too (while Pixie is open, like your own uploads).
+// Anyone can write such a link, so Pixie checks the key: an image made by a
+// pixie_image build (this one or an earlier release's, previous.js) has the id
+// BLAKE3(code hash || BLAKE3(state)), recomputed here from the state the node
+// returns, so the node can't vouch for something else. Then it shows the image
+// and asks. Public images only: an encrypted one would need its secret in the link.
+
+const PIXIE_IMAGE_CODES = [FreenetClient.contracts.pixie_image?.codeHash, ...PIXIE_PREVIOUS_IMAGES].filter(Boolean);
+let keepGen = 0;        // bumped per check, so a slow one can't overwrite a newer one
+let keepStarted = false; // the node and the list have been tried (checkKeep before that would only wait)
+
+/** The list entry for a kept image, if `state` is a public Pixie image whose id is `key`; else null. */
+function keptInfo(key, state) {
+  const params = blake3(state);
+  const id = bytesToHex(base58Decode(key));
+  if (!PIXIE_IMAGE_CODES.some((code) => bytesToHex(blake3(pixieConcat([hexToBytes(code), params]))) === id)) return null;
+  // state = [u64 BE meta len][meta JSON][u64 BE archive len][archive] (src/image.zig); pixie_image checked it.
+  if (state.length < 8) return null;
+  const view = new DataView(state.buffer, state.byteOffset, state.byteLength);
+  const len = view.getUint32(4);
+  if (view.getUint32(0) !== 0 || len > 1024 || 8 + len > state.length) return null;
+  let meta;
+  try { meta = JSON.parse(new TextDecoder().decode(state.subarray(8, 8 + len))); } catch { return null; }
+  const info = cleanInfo({ t: Date.now(), f: meta?.file, w: meta?.width, h: meta?.height, s: meta?.size, k: 1 });
+  return info.f ? info : null;
+}
+
+/** Shows the keep card: `text`, and the image if `key`/`info` are known; `ask` adds "Keep it". */
+function showKeep({ text, error = false, key = null, info = null, ask = false }) {
+  $("keep").hidden = false;
+  $("keep-text").textContent = text;
+  $("keep-text").classList.toggle("error", error);
+  $("keep-open").hidden = !info;
+  $("keep-meta").hidden = !info;
+  if (info) {
+    $("keep-open").href = `/v1/contract/web/${key}/`;
+    $("keep-img").src = `/v1/contract/web/${key}/${info.f}`;
+    $("keep-meta").textContent = `${info.w}×${info.h} · ${pixieSize(info.s)}`;
+  }
+  $("keep-yes").hidden = !ask;
+  $("keep-yes").disabled = false;
+  $("keep-yes").onclick = ask ? () => keepIt(key, info) : null;
+  $("keep-no").textContent = ask ? "No thanks" : "Close";
+}
+
+/** Drops #keep= from the address, so a reload doesn't ask again (where the sandbox allows it). */
+function forgetKeepLink() {
+  try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+}
+
+/** Reads #keep=<key> (on load and on hashchange) and asks whether to keep that image. */
+async function checkKeep() {
+  const gen = ++keepGen;
+  const key = new URLSearchParams(location.hash.slice(1)).get("keep");
+  if (key === null) { $("keep").hidden = true; return; }
+  if (!PIXIE_KEY.test(key)) return showKeep({ text: "This link doesn't hold a valid image key.", error: true });
+  if (!keepStarted) return showKeep({ text: "Connecting to your Freenet node…" });
+  if (!client) return showKeep({ text: "Pixie can't reach your Freenet node, so it can't keep this image.", error: true });
+  if (!uploads) return showKeep({ text: "Your list isn't available, so Pixie can't keep this image.", error: true });
+  showKeep({ text: "Fetching the image…" });
+  let state, known;
+  try {
+    state = await client.contractAt(key).get();
+    known = state && (await listUploads().catch(() => [])).find((it) => it.key === key);
+  } catch (err) {
+    if (gen === keepGen) showKeep({ text: `Couldn't fetch the image: ${err.message}`, error: true });
+    return;
+  }
+  if (gen !== keepGen) return;
+  if (state === null) return showKeep({ text: "Your node couldn't find this image on Freenet.", error: true });
+  const info = keptInfo(key, state);
+  if (!info) return showKeep({ text: "This isn't a public Pixie image, so Pixie won't keep it. (Encrypted images can't be kept yet.)", error: true });
+  if (known) {
+    return showKeep({ key, info, text: known.info.k
+      ? "Already kept: your node hosts this image while Pixie is open."
+      : "This is one of your own images: your node already hosts it while Pixie is open." });
+  }
+  showKeep({ key, info, ask: true,
+    text: "Keep this image on your node? It will host it whenever Pixie is open, which helps it stay on Freenet. "
+        + "It's added to your list as “Kept”; “Forget” stops that." });
+}
+
+async function keepIt(key, info) {
+  $("keep-yes").disabled = true;
+  if (!(await saveUpload(key, null, { ...info, t: Date.now() }))) {
+    return showKeep({ key, info, text: "Couldn't add it to your list.", error: true });
+  }
+  client.contractAt(key).subscribe(() => {}).catch(() => {}); // host it from now on
+  forgetKeepLink();
+  showKeep({ key, info, text: "Kept. Your node hosts this image while Pixie is open." });
+  await refreshUploadsNoting();
 }
 
 // ---- export / import ----
@@ -1319,6 +1433,9 @@ $("batch-clear").onclick = clearBatch;
 $("batch-copy").onclick = copyAllLinks;
 for (const b of document.querySelectorAll("button[data-copy]")) b.onclick = () => copy($(b.dataset.copy).value, b, $(b.dataset.copy));
 $("export").onclick = exportList;
+$("keep-no").onclick = () => { keepGen++; $("keep").hidden = true; forgetKeepLink(); };
+window.addEventListener("hashchange", () => { checkKeep(); });
+checkKeep(); // says it's connecting; asked again once the node and the list are there
 $("import").onclick = () => openTransfer("import");
 $("transfer-go").onclick = importList;
 $("transfer-copy").onclick = () => copy($("transfer-text").value, $("transfer-copy"), $("transfer-text"));
@@ -1339,12 +1456,16 @@ $("transfer-close").onclick = () => { $("transfer").hidden = true; $("transfer-t
     else if (!batch.length) setStatus(prepared ? "Ready to share." : "Ready.");
   } catch (err) {
     setStatus(`Can't reach your Freenet node: ${err.message}`, true);
+    keepStarted = true;
+    checkKeep();
     return;
   }
   try {
     uploads = await client.delegate("uploads");
   } catch (err) {
     $("uploads-note").textContent = `Your upload list isn't available: ${err.message}`;
+    keepStarted = true;
+    checkKeep();
     return;
   }
   $("list-tools").hidden = false;
@@ -1353,6 +1474,9 @@ $("transfer-close").onclick = () => { $("transfer").hidden = true; $("transfer-t
   } catch (err) {
     $("uploads-note").textContent = `Couldn't load your list: ${err.message}`; // saving still works
   }
+  // A "Keep this image" link, before the earlier releases' lists (requests go out one at a time).
+  keepStarted = true;
+  checkKeep();
   // Then anything still in an earlier release's list (shown as it arrives).
   try {
     if (await carryOver()) await refreshUploads();

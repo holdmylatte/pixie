@@ -10,6 +10,10 @@
 #                                     newest first: the page carries its
 #                                     entries over. Never remove one users
 #                                     may still have.
+#   previous pixie_image <hash> <note>
+#                                     an earlier released pixie_image, newest
+#                                     first: "Keep this image" accepts its
+#                                     images. Keep every one.
 #
 # `site` is the web container Pixie is served by (from freenet-zig): it must
 # never change, since Pixie's id (its URL, and the key of every delegate)
@@ -23,7 +27,7 @@ current pixie_sealed 805bb22c862e46694708099130733c4cdd41cea2833e7ac06cee08cce27
 current pixie_views 30eb90cb1de1a555b8e9e1a27581bb16d2c4d23508e10c0b5fbcda4d93aa2f6a
 
 # Earlier releases, newest first.
-# 1.1.0 (e8d16b4) also had pixie_image 52ca49828819de3126e0d1bb11554400b7bf0f08948c6c55cb3773140fef4eda
-# and pixie_sealed f3bea4f82a8a5585c6951504272c8551789bad6f70fa99f2d276740e032552f0;
+# 1.1.0 (e8d16b4) also had pixie_sealed f3bea4f82a8a5585c6951504272c8551789bad6f70fa99f2d276740e032552f0;
 # site and pixie_views were the same as now.
 previous uploads ed3a1bcc98d4d696a2f84309a149e452c952f73eef3c2788a979b06335f5a521 1.1.0 (e8d16b4, the first release)
+previous pixie_image 52ca49828819de3126e0d1bb11554400b7bf0f08948c6c55cb3773140fef4eda 1.1.0 (e8d16b4)
