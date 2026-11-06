@@ -1,6 +1,6 @@
 # PX-01: "Keep this image alive" for people who view it
 
-- **Status:** in progress (built, not released: waits for a release that changes pixie_image)
+- **Status:** done (2026-11-06; acceptance checked on two real nodes: nodetests/test_px01_keep.py; ships with 1.3.0)
 - **Priority:** P1
 - **Area:** viewers, page
 - **Effort:** M
@@ -74,9 +74,9 @@ next release changes pixie_image anyway (PX-04/PX-07 also change the viewer).
   test build.
 
 Verified in jsc and with `image.parse` (see AGENTS.md, "Verification status").
-Still to do: on two nodes, open a public image on node B and press Keep
-(the first acceptance criterion); check that the node's shell opens the link to
-Pixie with its fragment.
+Acceptance on two real nodes: nodetests/test_px01_keep.py (2026-11-06), and the
+user kept an image on their own node (Safari) after the test-build fix. The shell
+does open the link to Pixie with its fragment (through its `navigate` message).
 
 At release: set `current pixie_image` to the built hash and move the 1.2.0 one
 to `previous pixie_image ... 1.2.0` above 1.1.0's.

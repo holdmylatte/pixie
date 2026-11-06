@@ -21,23 +21,44 @@ public viewer.
 
 | ID | Task | Priority | Status | Area | Effort | Changes keys |
 |---|---|---|---|---|---|---|
-| [PX-01](PX-01-keep-alive-for-viewers.md) | "Keep this image alive" for people who view it | P1 | in progress | viewers, page | M | new public images |
-| [PX-02](PX-02-albums.md) | Albums | P1 | in progress | contracts, viewers, uploads delegate, page | L | new contract |
-| [PX-03](PX-03-share-several-at-once.md) | Share several images at once | P1 | in progress | page | S–M | no |
 | [PX-04](PX-04-captions-and-alt-text.md) | Captions and alt text | P2 | open | contracts, viewers, page | M | new public images |
 | [PX-05](PX-05-password-links.md) | Password-protected encrypted links | P2 | open | contracts, viewers, page | M | new kind of encrypted image |
 | [PX-06](PX-06-crop-rotate-resize.md) | Crop, rotate and resize before sharing | P2 | open | page | M | no |
 | [PX-07](PX-07-comments-and-reactions.md) | Comments and reactions | P2 | open | contracts, viewers, page | L | new public images, new contract |
 
-### Next
+### Next (2026-11-06)
 
-1. PX-03 (page only, quick) and PX-01 (helps images survive on the network).
-2. PX-02, the big one: write its format into AGENTS.md first.
+PX-01, PX-02 and PX-03 are done: their acceptance checks pass on real nodes
+(`nodetests/run.sh`, 13 checks). They ship with 1.3.0.
+
+1. PX-04 (captions) before 1.3.0: it changes pixie_image too, so public image
+   keys change once instead of twice.
+2. Release 1.3.0 (below).
+3. The other P2 tasks: PX-06 (page only), PX-05, PX-07.
+
+### Next release (1.3.0): what it changes
+
+`zig build -Drelease` stops on these until release/hashes.txt is updated
+(AGENTS.md, "Releases"):
+
+| Module | Why it changed | At release |
+|---|---|---|
+| pixie_image | PX-01 (Keep link), links through the shell, the new viewer design, copy fix, logo link | `current` to the new hash; 1.2.0's to `previous pixie_image` |
+| pixie_sealed | the new encrypted viewer design, copy fix (Safari), logo link (its pin now has Pixie's id) | `current` to the new hash; 1.2.0's to `previous pixie_sealed` |
+| albums | new (PX-02) | first `current albums` line |
+| pixie_album | new (PX-02) | first `current pixie_album` line |
+| uploads, pixie_views, site | unchanged | nothing |
+
+Also: bump `.version` in build.zig.zon (shown next to the logo), and run
+`nodetests/run.sh` on the release build's pages before publishing.
 
 ## Done
 
 | ID | Task | Priority |
 |---|---|---|
+| [PX-01](PX-01-keep-alive-for-viewers.md) | "Keep this image alive" for people who view it | P1 |
+| [PX-02](PX-02-albums.md) | Albums | P1 |
+| [PX-03](PX-03-share-several-at-once.md) | Share several images at once | P1 |
 
 ## Adding a task
 

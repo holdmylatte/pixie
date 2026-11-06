@@ -1,6 +1,6 @@
 # PX-03: Share several images at once
 
-- **Status:** in progress (built; not yet tried in a browser)
+- **Status:** done (2026-11-06; acceptance checked on real nodes: nodetests/test_px03_batch.py)
 - **Priority:** P1
 - **Area:** page
 - **Effort:** S to M
@@ -70,7 +70,7 @@ order, failures not stopping the rest, Try again, copy all, add during a run,
 remove while waiting, the 50 cap, Keep original, encrypted runs, unconfirmed
 uploads), and the single-image path through the real `shareImage` (pending
 entry before the PUT, confirmed after, counter, entry removed on refusal).
-Still to do: try the acceptance criteria in a browser against a node.
+Acceptance on real nodes: nodetests/test_px03_batch.py (2026-11-06). Not checked: Safari.
 
 Prepare images one at a time, not all at once: decoding several large images in
 parallel can use a lot of memory on phones.

@@ -1,6 +1,6 @@
 # PX-02: Albums
 
-- **Status:** in progress (built; not yet tried on a node)
+- **Status:** done (2026-11-06; acceptance checked on two real nodes: nodetests/test_px02_albums.py; ships with 1.3.0)
 - **Priority:** P1
 - **Area:** contracts, viewers, uploads delegate, page
 - **Effort:** L
@@ -146,15 +146,18 @@ Plan:
    become one album after the run, and later runs add to it (`albumFromBatch`,
    through `writeAlbum`, which the editor uses too). 23 checks in jsc.
 
+Checked on real nodes (nodetests/test_px02_albums.py, 2026-11-06): a public album
+opened on another node, a fourth image there after reloading, an encrypted album
+decrypted there (real WebCrypto in Chromium), "Open its page" through Pixie for
+both kinds, "One album" from the queue. The user also made an album and opened
+an image from it on their own node (Safari).
+
 Still open:
 
-- On a node (two nodes for the acceptance criteria): create, open elsewhere, add
-  a fourth image, reload; an encrypted album; real WebCrypto in the album page
-  and the uploader; `#open=` through the shell.
-- At release: `current albums` and `current pixie_album` lines.
-- Re-check on the node after the link fix: "Open its page" in an album (public
-  and encrypted), the list's thumbnails, the public viewer's "Keep this image"
-  and "Share your own images" links.
+- At release: `current albums` and `current pixie_album` lines (see ISSUES.md,
+  "Next release").
+- Not checked: Safari for encrypted albums and editing, carry-over of album keys
+  between two real releases (there is no earlier albums delegate yet).
 
 Decided with the user (2026-11-06): a new `albums` delegate, links checked by
 Pixie, album seeds in Export list, Pixie's own signed message.
