@@ -11,6 +11,46 @@ pub const max_page = 128 << 10;
 /// Largest width or height of an image. The page's `MAX_SIDE` must match.
 pub const max_side = 16384;
 
+/// Longest caption of an image, in bytes of UTF-8. The page's `PIXIE_MAX_CAPTION`
+/// (and web/sealed.html's, web/album.html's `MAX_CAPTION`) must match.
+pub const max_caption = 280;
+/// What a public viewer's `alt` says when the image has no caption. The page's
+/// `PIXIE_DEFAULT_ALT` must match.
+pub const default_alt = "Image shared with Pixie";
+
+/// Short text such as a caption or an album title: valid UTF-8 without control
+/// characters (below 0x20, and 0x7f), at most `max` bytes.
+pub fn isPlainText(text: []const u8, max: usize) bool {
+    if (text.len > max or !std.unicode.utf8ValidateSlice(text)) return false;
+    for (text) |b| if (b < 0x20 or b == 0x7f) return false;
+    return true;
+}
+
+/// A JSON string as JSON.stringify writes one without control characters
+/// (see `isPlainText`): only `"` and `\` escaped.
+pub fn appendJsonString(gpa: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8) error{OutOfMemory}!void {
+    try out.append(gpa, '"');
+    for (s) |b| {
+        if (b == '"' or b == '\\') try out.append(gpa, '\\');
+        try out.append(gpa, b);
+    }
+    try out.append(gpa, '"');
+}
+
+/// `s` with `&`, `<`, `>` and `"` written as HTML entities, as the page's
+/// `pixieHtml` does: safe in text and in a double-quoted attribute.
+pub fn htmlEscape(gpa: std.mem.Allocator, s: []const u8) error{OutOfMemory}![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (s) |b| switch (b) {
+        '&' => try out.appendSlice(gpa, "&amp;"),
+        '<' => try out.appendSlice(gpa, "&lt;"),
+        '>' => try out.appendSlice(gpa, "&gt;"),
+        '"' => try out.appendSlice(gpa, "&quot;"),
+        else => try out.append(gpa, b),
+    };
+    return out.toOwnedSlice(gpa);
+}
+
 pub const Format = struct { file: []const u8, mime: []const u8 };
 
 /// The image files a Pixie image may contain.
@@ -53,4 +93,25 @@ test "magic bytes" {
     try testing.expect(!hasMagic("image/bmp", "BM"));
     try testing.expectEqualStrings("image/jpeg", findFormat("image.jpg").?.mime);
     try testing.expect(findFormat("image.bmp") == null);
+}
+
+test "plain text, JSON strings, HTML escaping" {
+    const testing = std.testing;
+    const a = testing.allocator;
+    try testing.expect(isPlainText("", 0));
+    try testing.expect(isPlainText("Trip \"to\" the sea · ☀️ שלום", 280));
+    try testing.expect(!isPlainText("abc", 2));
+    try testing.expect(!isPlainText("a\nb", 280));
+    try testing.expect(!isPlainText("a\x7fb", 280));
+    try testing.expect(!isPlainText("\xff", 280)); // not UTF-8
+    try testing.expect(!isPlainText("\xed\xa0\x80", 280)); // a surrogate
+
+    var json: std.ArrayList(u8) = .empty;
+    defer json.deinit(a);
+    try appendJsonString(a, &json, "say \"hi\" \\ ☀️");
+    try testing.expectEqualStrings("\"say \\\"hi\\\" \\\\ ☀️\"", json.items);
+
+    const html = try htmlEscape(a, "<script>alert(\"x\" & 'y')</script>");
+    defer a.free(html);
+    try testing.expectEqualStrings("&lt;script&gt;alert(&quot;x&quot; &amp; 'y')&lt;/script&gt;", html);
 }

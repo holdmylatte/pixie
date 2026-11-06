@@ -7,6 +7,8 @@
 //!     [u64 BE metadata length][metadata: JSON][u64 BE archive length][archive: tar.xz]
 //!
 //!     metadata  {"pixie":1,"file":"image.webp","mime":"image/webp","width":W,"height":H,"size":N}
+//!               plus, optionally, "caption":C (at most 280 bytes of UTF-8, no
+//!               control characters; shown under the image and used as its alt text)
 //!     archive   exactly two files: index.html (the viewer) and `file` (N bytes),
 //!               in the strict stored-xz/ustar form archive.zig accepts
 //!     index.html  the public viewer (web/viewer.html, `public_viewer`) with this
@@ -52,8 +54,11 @@ pub const max_metadata = 1024;
 pub const max_state = max_image + max_page + (64 << 10);
 /// Largest width or height accepted in the metadata.
 pub const max_side = common.max_side;
+/// Longest caption, in bytes of UTF-8 (see common.zig).
+pub const max_caption = common.max_caption;
 
-/// The metadata JSON. All fields are required; unknown fields are rejected.
+/// The metadata JSON. All fields but `caption` are required; unknown fields are
+/// rejected. Images from before captions have none, and still parse.
 pub const Metadata = struct {
     pixie: u32,
     file: []const u8,
@@ -61,6 +66,8 @@ pub const Metadata = struct {
     width: u32,
     height: u32,
     size: u64,
+    /// Empty: no caption.
+    caption: []const u8 = "",
 };
 
 /// A parsed public image.
@@ -93,6 +100,7 @@ pub fn parse(gpa: std.mem.Allocator, state: []const u8) Error!Image {
     if (!std.mem.eql(u8, meta.mime, format.mime)) return error.InvalidImage;
     if (meta.width == 0 or meta.width > max_side or meta.height == 0 or meta.height > max_side) return error.InvalidImage;
     if (meta.size == 0 or meta.size > max_image) return error.InvalidImage;
+    if (!common.isPlainText(meta.caption, max_caption)) return error.InvalidImage;
 
     // archive: exactly index.html and the image, nothing else
     const files = archive.unpack(gpa, layout.archive, max_state) catch |err| return invalidUnlessOom(err);
@@ -108,8 +116,10 @@ pub fn parse(gpa: std.mem.Allocator, state: []const u8) Error!Image {
 }
 
 /// The viewer page for an image: the pinned template with `{{file}}`,
-/// `{{width}}`, `{{height}}`, `{{size}}` and `{{kind}}` filled in from `meta`,
-/// exactly as the uploader's `pixieFill` does it.
+/// `{{width}}`, `{{height}}`, `{{size}}`, `{{kind}}`, `{{caption}}` and `{{alt}}`
+/// filled in from `meta`, exactly as the uploader's `pixieFill` does it. The
+/// caption is HTML-escaped (`common.htmlEscape`); `{{alt}}` is the caption, or
+/// `common.default_alt` without one.
 pub fn renderViewer(gpa: std.mem.Allocator, meta: Metadata) Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     var rest: []const u8 = public_viewer.template;
@@ -128,6 +138,10 @@ pub fn renderViewer(gpa: std.mem.Allocator, meta: Metadata) Error![]u8 {
             try sizeText(gpa, meta.size)
         else if (std.mem.eql(u8, name, "kind"))
             try std.ascii.allocUpperString(gpa, meta.file["image.".len..])
+        else if (std.mem.eql(u8, name, "caption"))
+            try common.htmlEscape(gpa, meta.caption)
+        else if (std.mem.eql(u8, name, "alt"))
+            (if (meta.caption.len == 0) common.default_alt else try common.htmlEscape(gpa, meta.caption))
         else
             return error.InvalidImage; // tools/gen_page.zig allows no others
         try out.appendSlice(gpa, value);
@@ -350,6 +364,68 @@ test "the page must be the pinned viewer with this image's values" {
     };
     for (wrong) |w| try expectValidity(.invalid, try makeState(a, m, &.{ .{ .name = "index.html", .data = w }, image_file }));
     try expectValidity(.valid, try makeState(a, m, &.{ .{ .name = "index.html", .data = page }, image_file }));
+}
+
+/// Metadata as the uploader writes it (JSON.stringify), with a caption.
+fn captionMeta(gpa: std.mem.Allocator, caption: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.print(gpa, "{{\"pixie\":1,\"file\":\"image.webp\",\"mime\":\"image/webp\",\"width\":2,\"height\":3,\"size\":{d},\"caption\":", .{fake_webp.len});
+    try common.appendJsonString(gpa, &out, caption);
+    try out.append(gpa, '}');
+    return out.items;
+}
+
+/// A captioned image: `metadata` as given, the page rendered for `caption`.
+fn captionState(gpa: std.mem.Allocator, metadata: []const u8, caption: []const u8) ![]u8 {
+    const page = try renderViewer(gpa, .{ .pixie = 1, .file = "image.webp", .mime = "image/webp", .width = 2, .height = 3, .size = fake_webp.len, .caption = caption });
+    return makeState(gpa, metadata, &.{ .{ .name = "index.html", .data = page }, .{ .name = "image.webp", .data = fake_webp } });
+}
+
+test "captions: shown as text, used as alt, checked" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // without one: the default alt, an empty caption element
+    const plain = try viewerFor(a, "image.webp", "image/webp", fake_webp.len);
+    try testing.expect(std.mem.indexOf(u8, plain, "alt=\"" ++ common.default_alt ++ "\"") != null);
+
+    const nasty = "<script>alert(\"hi\")</script> & 'quotes' · ☀️ שלום עולם \\";
+    const s = try captionState(a, try captionMeta(a, nasty), nasty);
+    try expectValidity(.valid, s);
+    const img = try parse(a, s);
+    try testing.expectEqualStrings(nasty, img.metadata.caption);
+    const escaped = "&lt;script&gt;alert(&quot;hi&quot;)&lt;/script&gt; &amp; 'quotes' · ☀️ שלום עולם \\";
+    try testing.expect(std.mem.indexOf(u8, img.page, "alt=\"" ++ escaped ++ "\"") != null);
+    try testing.expect(std.mem.indexOf(u8, img.page, ">" ++ escaped ++ "</") != null);
+    try testing.expect(std.mem.indexOf(u8, img.page, "<script>alert") == null);
+
+    // the longest caption, all quotes (the longest JSON): metadata still under the gateway's 1 kB
+    const longest: [max_caption]u8 = @splat('"');
+    const long_meta = try captionMeta(a, &longest);
+    try testing.expect(long_meta.len < max_metadata);
+    try expectValidity(.valid, try captionState(a, long_meta, &longest));
+    // the longest in bytes of UTF-8: 70 four-byte emoji
+    var emoji_list: std.ArrayList(u8) = .empty;
+    for (0..max_caption / 4) |_| try emoji_list.appendSlice(a, "\u{1F600}");
+    const emoji = emoji_list.items;
+    try expectValidity(.valid, try captionState(a, try captionMeta(a, emoji), emoji));
+
+    // too long, control characters, a page for another caption
+    const too_long: [max_caption + 1]u8 = @splat('x');
+    try expectValidity(.invalid, try captionState(a, try captionMeta(a, &too_long), &too_long));
+    const emoji_x = try std.mem.concat(a, u8, &.{ emoji, "x" });
+    try expectValidity(.invalid, try captionState(a, try captionMeta(a, emoji_x), emoji_x));
+    for ([_][]const u8{ "a\\nb", "a\\tb", "a\\u007fb", "a\\u0000b" }) |escaped_control| {
+        const m = try captionMeta(a, "a");
+        const with_control = try std.mem.replaceOwned(u8, a, m, "\"caption\":\"a\"", try std.mem.concat(a, u8, &.{ "\"caption\":\"", escaped_control, "\"" }));
+        const decoded = try std.json.parseFromSliceLeaky(Metadata, a, with_control, .{});
+        try expectValidity(.invalid, try captionState(a, with_control, decoded.caption));
+    }
+    try expectValidity(.invalid, try captionState(a, try captionMeta(a, "one"), "two"));
+    try expectValidity(.invalid, try captionState(a, try metaJson(a, "image.webp", "image/webp", fake_webp.len), "a caption")); // page has one, metadata doesn't
+    try expectValidity(.invalid, try captionState(a, try captionMeta(a, "a caption"), "")); // and the other way round
+    try expectValidity(.invalid, try captionState(a, "{\"pixie\":1,\"file\":\"image.webp\",\"mime\":\"image/webp\",\"width\":2,\"height\":3,\"size\":24,\"caption\":1}", ""));
 }
 
 test "sizes are written like the uploader's pixieSize" {

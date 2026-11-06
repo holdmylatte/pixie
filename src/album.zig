@@ -223,20 +223,10 @@ pub fn albumJson(gpa: std.mem.Allocator, title: []const u8, items: []const Item)
 
 /// A title: valid UTF-8 without control characters, at most `max_title` bytes.
 fn checkTitle(title: []const u8) error{InvalidAlbum}!void {
-    if (title.len > max_title or !std.unicode.utf8ValidateSlice(title)) return error.InvalidAlbum;
-    for (title) |b| if (b < 0x20 or b == 0x7f) return error.InvalidAlbum;
+    if (!common.isPlainText(title, max_title)) return error.InvalidAlbum;
 }
 
-/// A JSON string as JSON.stringify writes one without control characters:
-/// only `"` and `\` escaped.
-fn jsonString(gpa: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8) error{OutOfMemory}!void {
-    try out.append(gpa, '"');
-    for (s) |b| {
-        if (b == '"' or b == '\\') try out.append(gpa, '\\');
-        try out.append(gpa, b);
-    }
-    try out.append(gpa, '"');
-}
+const jsonString = common.appendJsonString;
 
 const base58_alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 

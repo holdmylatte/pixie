@@ -37,6 +37,7 @@
            box-shadow: 0 1px 0 var(--line), 0 24px 70px rgb(0 0 0 / .35); animation: reveal .45s ease; }
   @keyframes reveal { from { opacity: 0; transform: scale(.985); } }
   #img { display: block; max-width: 100%; max-height: 74vh; width: auto; height: auto; }
+  #caption { margin: 0; max-width: min(100%, 42rem); font-size: 1.05rem; line-height: 1.45; text-wrap: pretty; overflow-wrap: anywhere; }
   .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; margin: 0; padding: 0; list-style: none; }
   .chips li { display: inline-flex; align-items: center; gap: .35rem; padding: .25rem .7rem; border-radius: 999px; border: 1px solid var(--line);
               background: color-mix(in srgb, Canvas 75%, transparent); font-size: .8rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -65,6 +66,7 @@
   <div class="stage">
     <p id="msg">Decrypting…</p>
     <div class="frame" id="frame" hidden><img id="img" alt="Encrypted image shared with Pixie"></div>
+    <p id="caption" dir="auto" hidden></p>
     <ul class="chips" id="meta" hidden></ul>
     <div class="share" id="links" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14 9l2 2"/></svg><input id="link" readonly aria-label="Secret link"><button id="copy">Copy link</button></div>
     <p id="note" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg><span>Only people with this exact link can see the image. It can't be deleted or revoked.</span></p>
@@ -82,6 +84,14 @@
 
 const MAX_SIDE = 16384;        // common.max_side
 const MAX_IMAGE = 4 * 1024 * 1024; // common.max_image
+const MAX_CAPTION = 280;      // common.max_caption
+
+/** A caption as common.isPlainText takes it: at most 280 bytes of UTF-8 (no lone surrogates), no control characters. */
+function captionOk(text) {
+  if (typeof text !== "string" || text === "" || /[\u0000-\u001f\u007f]/.test(text)) return false;
+  const bytes = new TextEncoder().encode(text);
+  return bytes.length <= MAX_CAPTION && new TextDecoder().decode(bytes) === text;
+}
 
 // The logo links to Pixie (its id is filled in at build time). The node's shell
 // runs this page in a sandboxed frame without top-level navigation, and a shell
@@ -268,8 +278,9 @@ window.addEventListener("hashchange", () => location.reload());
   const side = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE;
   const valid = inner && typeof inner === "object" && typeof inner.mime === "string" && side(inner.width) && side(inner.height)
     && Number.isInteger(inner.size) && inner.size >= 1 && inner.size <= MAX_IMAGE
+    && (inner.caption === undefined || captionOk(inner.caption)) // optional, never empty
     // the one canonical form: no other keys, no duplicates, no other spelling
-    && text === JSON.stringify({ mime: inner.mime, width: inner.width, height: inner.height, size: inner.size });
+    && text === JSON.stringify({ mime: inner.mime, width: inner.width, height: inner.height, size: inner.size, caption: inner.caption });
   const image = valid ? plain.subarray(4 + innerLen, 4 + innerLen + inner.size) : null;
   if (!image || image.length !== inner.size || sniff(image) !== inner.mime
       || !plain.subarray(4 + innerLen + inner.size).every((b) => b === 0)) return fail("The decrypted data isn't a valid image.");
@@ -277,6 +288,11 @@ window.addEventListener("hashchange", () => location.reload());
   $("img").src = URL.createObjectURL(new Blob([image], { type: inner.mime }));
   $("img").width = inner.width;
   $("img").height = inner.height;
+  if (inner.caption) {
+    $("img").alt = inner.caption;
+    $("caption").textContent = inner.caption;
+    $("caption").hidden = false;
+  }
   $("frame").hidden = false;
   $("msg").hidden = true;
   const chip = (text, cls = "") => { const li = document.createElement("li"); li.className = cls; li.textContent = text; return li; };

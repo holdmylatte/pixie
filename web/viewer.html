@@ -29,6 +29,8 @@
            box-shadow: 0 1px 0 var(--line), 0 24px 70px rgb(0 0 0 / .35); background: var(--soft); transition: transform .3s ease, box-shadow .3s; }
   .frame:hover { transform: translateY(-2px); box-shadow: 0 1px 0 var(--line), 0 30px 80px rgb(0 0 0 / .42); }
   .frame img { display: block; max-width: 100%; max-height: 74vh; width: auto; height: auto; }
+  .caption { margin: 0; max-width: min(100%, 42rem); text-align: center; font-size: 1.05rem; line-height: 1.45; text-wrap: pretty; overflow-wrap: anywhere; }
+  .caption:empty { display: none; }
   .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; margin: 0; padding: 0; list-style: none; }
   .chips li { display: inline-flex; align-items: center; gap: .35rem; padding: .25rem .7rem; border-radius: 999px; border: 1px solid var(--line);
               background: color-mix(in srgb, Canvas 75%, transparent); font-size: .8rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -63,7 +65,8 @@
 <main>
   <header><a class="brand" href="/v1/contract/web/{{pixie_app}}/" title="Pixie: share your own images"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#d6aefb" d="M31 30C27.5 17 15.5 10.5 10 15.5C5.5 20 14.5 30 31 30ZM33 30C36.5 17 48.5 10.5 54 15.5C58.5 20 49.5 30 33 30Z"/><circle fill="#9b3fe0" cx="32" cy="14.5" r="6"/><path fill="#9b3fe0" d="M32 23C33.2 33 35.6 36.2 43.5 37.6C35.6 39 33.2 42.4 32 58C30.8 42.4 28.4 39 20.5 37.6C28.4 36.2 30.8 33 32 23Z"/></svg>Pixie</a></header>
   <div class="stage">
-    <a class="frame" href="{{file}}" title="Open the image file"><img src="{{file}}" width="{{width}}" height="{{height}}" alt="Image shared with Pixie"></a>
+    <a class="frame" href="{{file}}" title="Open the image file"><img src="{{file}}" width="{{width}}" height="{{height}}" alt="{{alt}}"></a>
+    <p class="caption" dir="auto">{{caption}}</p>
     <ul class="chips">
       <li>{{width}} × {{height}}</li><li>{{size}}</li><li class="kind">{{kind}}</li><li id="views" hidden></li>
     </ul>

@@ -53,6 +53,10 @@
   @media (prefers-reduced-motion: reduce) { .switch, .switch::before { transition: none; } }
   #preview { display: grid; gap: 1rem; justify-items: center; }
   #preview canvas { max-width: 100%; border-radius: .5rem; }
+  .caption-input { font: inherit; padding: .45rem .7rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--soft); color: inherit; }
+  .caption-input:focus { outline: none; border-color: var(--logo); }
+  .caption-input[aria-invalid="true"] { border-color: #e0454f; }
+  #caption { width: min(100%, 36rem); }
   .row { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: center; }
   .links { display: grid; grid-template-columns: auto 1fr auto; gap: .5rem .75rem; align-items: center; }
   .links input { font: .8rem ui-monospace, monospace; padding: .4rem .5rem; width: 100%; border: 1px solid var(--line);
@@ -110,6 +114,8 @@
   #batch-list .meta { min-width: 0; font-size: .8rem; line-height: 1.4; }
   #batch-list .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #batch-list .state { color: var(--muted); overflow-wrap: anywhere; }
+  #batch-list .caption-input { display: block; width: 100%; margin: .3rem 0 .15rem; padding: .3rem .55rem; font-size: .8rem; border-radius: .375rem; }
+  #batch-list .said { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-style: italic; }
   #batch-list .state.error { color: #e0454f; }
   #batch-list .state.warn { color: #b7791f; }
   #batch-list .acts { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
@@ -245,6 +251,8 @@
   <section id="preview" class="card" hidden>
     <canvas id="preview-canvas"></canvas>
     <p id="preview-info" class="hint"></p>
+    <input type="text" id="caption" class="caption-input" maxlength="280" dir="auto" autocomplete="off" aria-label="Caption"
+           placeholder="Add a caption (optional): shown under the image, read out by screen readers">
     <div class="row">
       <button id="upload" class="primary" disabled>Share on Freenet</button>
       <button id="cancel">Choose another</button>
@@ -469,6 +477,29 @@ function pixieSize(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+const PIXIE_MAX_CAPTION = 280;                       // max_caption in src/common.zig
+const PIXIE_DEFAULT_ALT = "Image shared with Pixie"; // default_alt in src/common.zig
+
+/** `&`, `<`, `>` and `"` as HTML entities, as htmlEscape in src/common.zig. */
+function pixieHtml(text) {
+  return text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+}
+
+/** A caption the contracts accept: at most 280 bytes of UTF-8, no control characters (isPlainText in src/common.zig). */
+function pixieCaptionOk(caption) {
+  if (typeof caption !== "string" || /[\u0000-\u001f\u007f]/.test(caption)) return false;
+  const bytes = new TextEncoder().encode(caption);
+  // A lone surrogate isn't text: TextEncoder writes U+FFFD for it, so it doesn't come back the same.
+  return bytes.length <= PIXIE_MAX_CAPTION && new TextDecoder().decode(bytes) === caption;
+}
+
+/** What the user typed, as a caption: line breaks and other control characters become spaces, trimmed. Throws if too long. */
+function pixieCaption(text) {
+  const caption = String(text ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (!pixieCaptionOk(caption)) throw new Error(`a caption can be at most ${PIXIE_MAX_CAPTION} bytes (fewer letters outside the Latin alphabet, emoji count as 4)`);
+  return caption;
+}
+
 /** Fills {{name}} placeholders in a viewer template. */
 function pixieFill(template, vars) {
   return template.replace(/\{\{(\w+)\}\}/g, (_, name) => {
@@ -482,12 +513,15 @@ function pixieFill(template, vars) {
  * `viewer`: the viewer template. pixie_image accepts only this page with these
  * values (its `renderViewer`), so the fill must match it byte for byte.
  */
-function pixiePack({ bytes, mime, width, height, viewer }) {
+function pixiePack({ bytes, mime, width, height, caption = "", viewer }) {
   const ext = PIXIE_FORMATS[mime];
   if (!ext) throw new Error(`Pixie can't store ${mime} images`);
   if (bytes.length === 0 || bytes.length > PIXIE_MAX_IMAGE) throw new Error(`images must be 1 byte to ${pixieSize(PIXIE_MAX_IMAGE)}`);
+  if (!pixieCaptionOk(caption)) throw new Error("the caption is too long or has control characters");
   const meta = { pixie: 1, file: `image.${ext}`, mime, width, height, size: bytes.length }; // field order as in image.zig
-  const page = pixieFill(viewer, { file: meta.file, width, height, size: pixieSize(bytes.length), kind: ext.toUpperCase() });
+  if (caption) meta.caption = caption; // optional: images without one stay as before
+  const page = pixieFill(viewer, { file: meta.file, width, height, size: pixieSize(bytes.length), kind: ext.toUpperCase(),
+                                   caption: pixieHtml(caption), alt: caption ? pixieHtml(caption) : PIXIE_DEFAULT_ALT });
   const enc = new TextEncoder();
   const pageBytes = enc.encode(page);
   if (pageBytes.length > PIXIE_MAX_PAGE) throw new Error("the viewer page is too large");
@@ -523,13 +557,15 @@ async function pixieSealedKeys(secret) {
  * Encrypts an image into a pixie_sealed state (src/sealed.zig). Returns the
  * state and the secret for the link. `secret`/`nonce` are only passed by tests.
  */
-async function pixieSeal({ bytes, mime, width, height, viewer },
+async function pixieSeal({ bytes, mime, width, height, caption = "", viewer },
                          secret = crypto.getRandomValues(new Uint8Array(32)), nonce = crypto.getRandomValues(new Uint8Array(12))) {
   if (!PIXIE_FORMATS[mime]) throw new Error(`Pixie can't store ${mime} images`);
   if (bytes.length === 0 || bytes.length > PIXIE_MAX_IMAGE) throw new Error(`images must be 1 byte to ${pixieSize(PIXIE_MAX_IMAGE)}`);
+  if (!pixieCaptionOk(caption)) throw new Error("the caption is too long or has control characters");
   if (!crypto.subtle) throw new Error("this browser can't encrypt here (WebCrypto is unavailable)");
   const enc = new TextEncoder();
-  const inner = enc.encode(JSON.stringify({ mime, width, height, size: bytes.length }));
+  // innerJson in src/sealed.zig: the caption only if there is one
+  const inner = enc.encode(JSON.stringify(caption ? { mime, width, height, size: bytes.length, caption } : { mime, width, height, size: bytes.length }));
   const plain = new Uint8Array(pixiePadme(4 + inner.length + bytes.length)); // zero padding
   new DataView(plain.buffer).setUint32(0, inner.length);
   plain.set(inner, 4);
@@ -946,18 +982,18 @@ async function hasUpload(key) {
 const isUncertain = (err) => /timed out|connection closed/i.test(err?.message ?? "");
 
 /**
- * Uploads one prepared image ({ bytes, mime, width, height }) and saves it to
+ * Uploads one prepared image ({ bytes, mime, width, height, caption }) and saves it to
  * Pixie's list. Returns { key, file, secret, saved, confirmed, width, height }; throws if the
  * node refused it. Used for one image (share) and for each one of a batch.
  */
-async function shareImage({ bytes, mime, width, height }, encrypt) {
+async function shareImage({ bytes, mime, width, height, caption = "" }, encrypt) {
   let image, state, secret = null, file = null;
   if (encrypt) {
     // pixie_sealed only accepts the pinned viewer; catch a mismatch here with a clear message.
     if (bytesToHex(blake3(new TextEncoder().encode(TEMPLATES.sealed))) !== TEMPLATES.sealed_blake3) {
       throw new Error("this page's encrypted-image viewer doesn't match the pinned one (rebuild Pixie)");
     }
-    const sealed = await pixieSeal({ bytes, mime, width, height, viewer: TEMPLATES.sealed });
+    const sealed = await pixieSeal({ bytes, mime, width, height, caption, viewer: TEMPLATES.sealed });
     image = client.contract("pixie_sealed", blake3(sealed.state)); // parameters = BLAKE3(state)
     state = sealed.state;
     secret = sealed.secret;
@@ -966,7 +1002,7 @@ async function shareImage({ bytes, mime, width, height }, encrypt) {
     if (TEMPLATES.views_code !== FreenetClient.contracts.pixie_views.codeHash) {
       throw new Error("this page's image viewer was built for another view counter (rebuild Pixie)");
     }
-    const packed = pixiePack({ bytes, mime, width, height, viewer: TEMPLATES.viewer });
+    const packed = pixiePack({ bytes, mime, width, height, caption, viewer: TEMPLATES.viewer });
     image = client.contract("pixie_image", blake3(packed.state));
     state = packed.state;
     file = packed.meta.file;
@@ -1001,7 +1037,7 @@ async function shareImage({ bytes, mime, width, height }, encrypt) {
       catch (err) { console.warn("pixie: couldn't create the view counter:", err.message); }
     }
   }
-  return { key, file, secret, saved, confirmed, width, height };
+  return { key, file, secret, saved, confirmed, width, height, caption };
 }
 
 const refreshUploadsNoting = () => uploads
@@ -1018,9 +1054,9 @@ async function share() {
   const { bytes, mime } = prepared;
   try {
     setStatus(`${encrypt ? "Encrypting and sharing" : "Sharing"} ${pixieSize(bytes.length)}…`);
-    const done = await shareImage(prepared, encrypt);
+    const done = await shareImage({ ...prepared, caption: pixieCaption($("caption").value) }, encrypt);
     showResult({ ...done, preview: encrypt ? URL.createObjectURL(new Blob([bytes], { type: mime })) : null });
-    if (gen === generation) { $("preview").hidden = true; singleFile = null; }
+    if (gen === generation) { $("preview").hidden = true; singleFile = null; $("caption").value = ""; markCaption($("caption")); }
     setStatus(done.confirmed ? "Shared." : "Your node hasn't confirmed the upload yet; it may still be finishing.", !done.confirmed);
     await refreshUploadsNoting();
   } catch (err) {
@@ -1148,7 +1184,8 @@ const BATCH_OPEN = ["waiting", "preparing", "ready"]; // states "Share all" pick
 
 // row: { file, li, state: waiting|preparing|ready|sharing|shared|failed,
 //        gen (bumped to drop a prepare() in flight), item (prepared, without the bitmap),
-//        thumb (canvas), error, failedAt: prepare|share, result (from shareImage), go (in the current run) }
+//        thumb (canvas), error, failedAt: prepare|share, result (from shareImage), go (in the current run),
+//        caption (its own input, kept across renders; read when the row is shared) }
 let batch = [];
 let batchRun = null;   // { encrypt } while "Share all" runs
 let batchWake = null;  // resolves the run's wait for a row to be prepared
@@ -1157,12 +1194,37 @@ let batchLeftOut = 0;  // files over MAX_BATCH, mentioned until the queue is emp
 
 function wakeBatch() { const wake = batchWake; batchWake = null; wake?.(); }
 
+/** Marks a caption field that the contracts would refuse (too long). */
+function markCaption(input) {
+  let ok = true;
+  try { pixieCaption(input.value); } catch { ok = false; }
+  input.setAttribute("aria-invalid", String(!ok));
+  input.title = ok ? "" : `Too long: at most ${PIXIE_MAX_CAPTION} bytes (letters outside the Latin alphabet take 2 or 3, emoji 4)`;
+}
+
+/** A queue row's caption field. */
+function captionInput() {
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "caption-input";
+  input.maxLength = PIXIE_MAX_CAPTION;
+  input.dir = "auto";
+  input.autocomplete = "off";
+  input.placeholder = "Caption (optional)";
+  input.setAttribute("aria-label", "Caption");
+  input.oninput = () => markCaption(input);
+  return input;
+}
+
 /** Files dropped, chosen or pasted. */
 function addFiles(list) {
   const files = [...list].filter(Boolean);
   if (!files.length || (sharing && !batch.length)) return; // one image is being shared: as before, wait for it
   if (!batch.length && files.length === 1) { choose(files[0]); return; }
-  if (!batch.length && singleFile) files.unshift(singleFile); // the image already chosen joins them
+  const firstCaption = !batch.length && singleFile ? $("caption").value : "";
+  if (!batch.length && singleFile) files.unshift(singleFile); // the image already chosen joins them, caption and all
+  $("caption").value = "";
+  markCaption($("caption"));
   // Leave the one-image view.
   generation++;
   singleFile = null;
@@ -1172,7 +1234,8 @@ function addFiles(list) {
   const room = MAX_BATCH - batch.length;
   for (const file of files.slice(0, room)) {
     const row = { file, li: document.createElement("li"), state: "waiting", gen: 0, item: null, thumb: null,
-                  error: "", failedAt: null, result: null, go: false };
+                  error: "", failedAt: null, result: null, go: false, caption: captionInput() };
+    if (batch.length === 0 && firstCaption) { row.caption.value = firstCaption; markCaption(row.caption); }
     batch.push(row);
     renderRow(row);
   }
@@ -1330,7 +1393,7 @@ async function shareRow(row, encrypt) {
   renderBatch();
   setStatus(`${encrypt ? "Encrypting and sharing" : "Sharing"} ${done + 1} of ${ran.length} (${pixieSize(row.item.bytes.length)})…`);
   try {
-    row.result = await shareImage(row.item, encrypt);
+    row.result = await shareImage({ ...row.item, caption: pixieCaption(row.caption.value) }, encrypt);
     row.state = "shared";
     row.item = null; // the bytes aren't needed any more
   } catch (err) {
@@ -1414,7 +1477,23 @@ function renderRow(row) {
     if (!r.confirmed || (r.secret && !r.saved)) state.classList.add("warn");
   }
   state.textContent = notes.join(" ");
-  meta.append(name, state);
+  meta.append(name);
+  // The caption: editable until the row is shared, then shown as it went out.
+  const captionFocused = document.activeElement === row.caption;
+  if (row.state === "shared") {
+    if (r.caption) {
+      const said = document.createElement("div");
+      said.className = "said";
+      said.dir = "auto";
+      said.textContent = r.caption;
+      said.title = r.caption;
+      meta.append(said);
+    }
+  } else if (row.failedAt !== "prepare") {
+    row.caption.disabled = row.state === "sharing";
+    meta.append(row.caption);
+  }
+  meta.append(state);
 
   if (r) {
     const acts = document.createElement("div");
@@ -1446,6 +1525,7 @@ function renderRow(row) {
     side.append(remove);
   }
   row.li.replaceChildren(thumb, meta, side);
+  if (captionFocused && row.caption.isConnected && !row.caption.disabled) row.caption.focus(); // moving it in the DOM drops the focus
 }
 
 /** The queue's heading, buttons and order (rows render themselves). */
@@ -2292,7 +2372,9 @@ $("original").onchange = () => {
 };
 $("encrypt").onchange = () => { $("upload").textContent = $("encrypt").checked ? "Encrypt and share" : "Share on Freenet"; renderBatch(); };
 $("upload").onclick = share;
-$("cancel").onclick = () => { generation++; $("preview").hidden = true; prepared = null; singleFile = null; setStatus(client ? "Ready." : ""); $("file").click(); };
+$("caption").oninput = () => markCaption($("caption"));
+$("caption").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && !$("upload").disabled) { e.preventDefault(); share(); } };
+$("cancel").onclick = () => { generation++; $("preview").hidden = true; prepared = null; singleFile = null; $("caption").value = ""; markCaption($("caption")); setStatus(client ? "Ready." : ""); $("file").click(); };
 $("batch-share").onclick = shareBatch;
 $("batch-clear").onclick = clearBatch;
 $("batch-copy").onclick = copyAllLinks;

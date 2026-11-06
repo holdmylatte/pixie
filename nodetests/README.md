@@ -3,7 +3,7 @@
 End-to-end checks of Pixie on real Freenet nodes: the real Wasm on the real
 runtime, the real pages in a headless Chromium, real PUTs, GETs and updates
 going between two nodes. They run the acceptance checks of the tasks that need
-a node (PX-03, PX-01, PX-02) in a few minutes. Modelled on freenet-coin's
+a node (PX-03, PX-01, PX-02, PX-04) in a few minutes. Modelled on freenet-coin's
 `nodetests/`, whose node and cluster helpers they reuse.
 
 Python and Playwright are test tooling only: nothing here takes part in
@@ -56,6 +56,7 @@ The machine mustn't sleep during a run; on macOS `run.sh` holds it awake with
 | `test_px03_batch.py` | 5 files at once, one not an image: its row says why and offers "Try again", the other 4 are shared, each with Page/Raw/Key and its own list entry, and each opens on the node; "Copy all links"; a single image works as before |
 | `test_px01_keep.py` | A shares; B opens the image's page (image over the network, a view counted), "Keep on your node" goes through the shell to B's Pixie, which asks; after "Keep it" the image is in B's list as kept; the same link says "Already kept"; A's own image is "one of your own"; a key that isn't a Pixie image is refused |
 | `test_px02_albums.py` | A makes a public album of 3; B sees 3; A adds a fourth; B shows 4 after reloading; on B "Open its page" goes through Pixie to the image's page; an encrypted album decrypted on B, and one of its images opened through Pixie with its key; "One album" in the queue gives an album B can open |
+| `test_px04_captions.py` | A captioned public image on B: the caption under the image and as alt, markup in it shown as text; no caption keeps the default alt; an encrypted image's caption after decrypting on B; captions typed per row in the queue, shown in an encrypted album's lightbox on B; a caption over 280 bytes refused before sending |
 
 ## Output
 

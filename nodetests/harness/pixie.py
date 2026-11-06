@@ -154,22 +154,27 @@ class Pixie(Page):
 
     # ---- sharing ----
 
-    def share_one(self, path, encrypt=False) -> dict:
-        """One image, as before PX-03: the preview, then Share. Returns {key, secret, link}."""
+    def share_one(self, path, encrypt=False, caption: str | None = None, expect_shared=True) -> dict | None:
+        """One image, as before PX-03: the preview, then Share (with `caption` typed in
+        first). Returns {key, secret, link}; None without `expect_shared`."""
         self.set_encrypt(encrypt)
         self.choose([path])
         expect(self.app.locator("#preview")).to_be_visible(timeout=60_000)
         expect(self.app.locator("#upload")).to_be_enabled(timeout=60_000)
+        if caption is not None:
+            self.app.locator("#caption").fill(caption)
         self.app.locator("#upload").click()
+        if not expect_shared:
+            return None
         self.wait_status(r"^Shared\.")
         expect(self.app.locator("#result")).to_be_visible()
         link = self.app.locator("#result-page").input_value()
         m = re.search(r"#k=([A-Za-z0-9_-]{43})$", link)
         return {"key": self.app.locator("#result-key").input_value(), "secret": m.group(1) if m else None, "link": link}
 
-    def share_batch(self, paths, encrypt=False, album_title: str | None = None) -> list[dict]:
-        """Several images through the queue ("Share all"); with `album_title`, "One album" on.
-        Returns the queue's rows: {name, state, error, key, secret}."""
+    def share_batch(self, paths, encrypt=False, album_title: str | None = None, captions: list[str] | None = None) -> list[dict]:
+        """Several images through the queue ("Share all"); with `album_title`, "One album" on;
+        `captions` typed into the rows, in order. Returns the queue's rows: {name, state, error, key, secret}."""
         self.set_encrypt(encrypt)
         self.choose(paths)
         expect(self.app.locator("#batch")).to_be_visible(timeout=30_000)
@@ -177,6 +182,8 @@ class Pixie(Page):
             self.app.locator("label").filter(has=self.app.locator("#batch-album")).click()
             self.app.locator("#batch-album-title").fill(album_title)
         self.wait_status(r"Ready to share", timeout=120)
+        for i, caption in enumerate(captions or []):
+            self.app.locator("#batch-list > li").nth(i).locator(".caption-input").fill(caption)
         self.app.locator("#batch-share").click()
         self.wait_status(r"Shared \d+ of \d+")
         if album_title is not None:
@@ -185,7 +192,8 @@ class Pixie(Page):
 
     def rows(self) -> list[dict]:
         return self.frame.evaluate("""batch.map((r) => ({ name: r.file.name, state: r.state, error: r.error,
-            key: r.result?.key ?? null, secret: r.result?.secret ?? null, confirmed: r.result?.confirmed ?? null }))""")
+            key: r.result?.key ?? null, secret: r.result?.secret ?? null, confirmed: r.result?.confirmed ?? null,
+            caption: r.result?.caption ?? null }))""")
 
     def batch_album(self) -> dict | None:
         return self.frame.evaluate("batchAlbum && { key: batchAlbum.ed.key, secret: batchAlbum.ed.secret, items: batchAlbum.ed.items.length }")

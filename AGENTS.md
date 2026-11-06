@@ -48,7 +48,7 @@ fdev website init pixie   # once per machine: Pixie's signing key (build.zig nam
 zig build test
 zig build                 # a test build
 zig build -Drelease       # a release for the real network: fails unless release/hashes.txt matches
-nodetests/run.sh          # PX-03, PX-01, PX-02 on real nodes on loopback (about a minute; first run sets up a venv)
+nodetests/run.sh          # PX-03, PX-01, PX-02, PX-04 on real nodes on loopback (about a minute; first run sets up a venv)
 ```
 
 `build.zig` gives only the key's *name*; freenet-pack finds the file in the freenet
@@ -116,6 +116,7 @@ Public image (`src/image.zig`):
 ```
 state    = [u64 BE meta len][meta JSON][u64 BE archive len][archive: tar.xz]
 meta     = {"pixie":1,"file":"image.<ext>","mime":"<type>","width":W,"height":H,"size":N}
+           optionally with "caption":C last (PX-04): C at most 280 bytes of UTF-8, no control characters
 archive  = exactly index.html (<= 128 KiB) and image.<ext> (N bytes, <= 4 MiB)
 index.html must be the public viewer template filled in from meta (`renderViewer`)
 params   = BLAKE3(state)
@@ -127,7 +128,8 @@ Encrypted image (`src/sealed.zig`):
 state     = [u64 BE 0: no metadata][u64 BE archive len][archive]
 archive   = tar in a STORED xz (uncompressed LZMA2 chunks only): index.html + image.sealed
 sealed    = "PXSEALv1" | nonce 12 | commit 32 | AES-256-GCM(plaintext) | tag 16   (AAD = first 52 bytes)
-plaintext = [u32 BE inner len][{"mime","width","height","size"}][image][zeros], length = Padmé bucket
+plaintext = [u32 BE inner len][{"mime","width","height","size"} or with ,"caption":C last][image][zeros],
+            length = Padmé bucket; exactly JSON.stringify's form (`innerJson`); C as for public images, never ""
 keys      = HKDF-SHA256(salt "", secret): "pixie-sealed v1 key", "pixie-sealed v1 commit"
 index.html must be the pinned viewer: BLAKE3(index.html) == sealed_viewer.blake3
 link      = .../v1/contract/web/<key>/#k=<base64url secret, 43 chars>
@@ -301,6 +303,18 @@ the image's page. "Export list" includes album seeds (marked private).
   images of the other kind are refused with a message. Turning the switch on
   after sharing makes the album from what's already shared. The album's title is
   the one given when it was made; rename it from the list.
+- **Captions (PX-04).** Optional, at most 280 bytes of UTF-8 without control
+  characters (`common.isPlainText`, `max_caption`). Public images carry it in the
+  metadata: pixie_image checks it and renders it into the pinned page twice,
+  `{{caption}}` (shown under the image, `dir="auto"`, hidden when empty) and
+  `{{alt}}` (the caption, or `common.default_alt`), HTML-escaped (`& < > "`,
+  `common.htmlEscape` = the page's `pixieHtml`). Encrypted images carry it in the
+  inner JSON, so it stays private; the encrypted viewer and the album page show it
+  (lightbox). It went in with 1.3.0 because pixie_image and pixie_sealed change
+  then anyway. The uploader turns line breaks and tabs into spaces and trims
+  (`pixieCaption`); the field takes one per image, per row in the queue. Not in the
+  uploads list (`max_info` is 512 bytes and changing it changes the delegate) and
+  not in public albums (album.json has no field for it).
 - **Viewers are real HTML files, assembled at build time** by
   `tools/gen_page.zig`, because both need freenet.js (WebSocket GET for the
   encrypted one, the counter for the public one). The uploader reads them from a
@@ -339,7 +353,7 @@ the image's page. "Export list" includes album seeds (marked private).
   needs `{{views_code}}` exactly once and `{{pixie_app}}` at least once in
   viewer.html (it fills them in; `{{pixie_app}}` also wherever it appears in
   sealed.html and album.html), then allows
-  only file, width, height, size and kind there and none in sealed.html, checked
+  only file, width, height, size, kind, caption and alt there and none in sealed.html, checked
   after freenet.js is inlined. It rejects a freenet.js containing `<!--`, and checks
   both viewers against `common.max_page` (importing src/common.zig as `common`).
 - `pixieFill`/`pixieSize` in web/index.html and `renderViewer`/`sizeText` in
@@ -347,7 +361,9 @@ the image's page. "Export list" includes album seeds (marked private).
 - Page constants that mirror Zig ones: `PIXIE_MAX_IMAGE` = `max_image`,
   `PIXIE_MAX_PAGE` = `max_page`, `MAX_SIDE` = `max_side`, `MAX_INFO` = `max_info`,
   `MAX_VIEWS` = `max_tokens`, `PIXIE_ALBUM_MAX_ITEMS` / `PIXIE_ALBUM_MAX_TITLE` =
-  album.zig's `max_items` / `max_title` (and web/album.html's `MAX_ITEMS` / `MAX_TITLE`).
+  album.zig's `max_items` / `max_title` (and web/album.html's `MAX_ITEMS` / `MAX_TITLE`),
+  `PIXIE_MAX_CAPTION` / `PIXIE_DEFAULT_ALT` = common.zig's `max_caption` / `default_alt`
+  (and `MAX_CAPTION` in web/sealed.html and web/album.html).
 - **Changing a contract file changes every future key of that kind** (also
   library changes it uses and Zig upgrades). Changing `web/viewer.html`, freenet.js
   or src/views.zig changes the pinned public viewer, so pixie_image's code and every
@@ -489,11 +505,25 @@ the image's page. "Export list" includes album seeds (marked private).
   fragment forwarding (the shell source says yes), the viewers' WebSocket
   requests.
 
+- **Captions (PX-04, 2026-11-06):** `zig build test` (image.zig: escaping, the
+  longest caption in quotes and in emoji under 1 KiB of metadata, refusals;
+  sealed.zig: the inner form with and without a caption, refusals; common.zig). The
+  built page's own `pixiePack` (in jsc, with a spec UTF-8 polyfill) made 14 captioned
+  states (markup, quotes, emoji, RTL and bidi controls, `{{file}}` and `$&`, 280
+  quotes, 70 emoji, tabs and newlines turned into spaces) that the real `image.parse`
+  accepts with the release build's pinned template, so `pixieFill` and
+  `renderViewer` agree byte for byte; its encrypted inner JSON equals
+  `sealed.innerJson` for each, and `open` gives back the caption. The encrypted
+  viewer's and the album page's checks, taken from the built pages, agree with
+  `open` on 13 good and bad inner forms. On real nodes: `nodetests/test_px04_captions.py`.
+  Not in Safari.
 - **Node tests (2026-11-06):** `nodetests/run.sh` runs the acceptance checks of
   PX-03, PX-01 and PX-02 on real Freenet nodes (freenet-bin 0.2.155 from the app)
   on loopback, a gateway with node A and node B, Pixie built with a test key and
   published on both, pages in headless Chromium: 13 checks, all passing, no node
-  ERROR lines. Covered: 5 files at once with one not an image, links and list
+  ERROR lines. With PX-04 (5 more: a captioned public image on the other node,
+  markup as text, the default alt, an encrypted caption, queue captions in an
+  encrypted album's lightbox, a too-long caption refused) 18, all passing. Covered: 5 files at once with one not an image, links and list
   entries, images opening, Copy all links, one image as before; keeping an image
   shared from the other node (through the shell, with the prompt), already kept,
   your own, a non-image key refused; a public album seen on the other node, a

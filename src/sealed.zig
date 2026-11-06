@@ -9,11 +9,15 @@
 //!     archive   tar in a stored (uncompressed-chunk) .xz: index.html + image.sealed
 //!     sealed    "PXSEALv1" | nonce (12) | commit (32) | AES-256-GCM ciphertext | tag (16)
 //!     plaintext [u32 BE inner len][inner JSON][image][zero padding]
-//!     inner     exactly {"mime":"<type>","width":W,"height":H,"size":N} (this key
-//!               order, no spaces), type one of common.formats, 1 <= W, H <= 16384,
-//!               1 <= N <= 4 MiB; the image starts like its type; every padding
-//!               byte is zero. Readers must reject anything else (`open` and
-//!               web/sealed.html do), so all readers show the same image.
+//!     inner     exactly {"mime":"<type>","width":W,"height":H,"size":N} or
+//!               {"mime":"<type>","width":W,"height":H,"size":N,"caption":C}
+//!               (this key order, no spaces, C as JSON.stringify writes it and
+//!               not empty), type one of common.formats, 1 <= W, H <= 16384,
+//!               1 <= N <= 4 MiB, C at most 280 bytes of UTF-8 without control
+//!               characters; the image starts like its type; every padding byte
+//!               is zero. Readers must reject anything else (`open`,
+//!               web/sealed.html and web/album.html do), so all readers show the
+//!               same image and caption.
 //!
 //!     prk     = HKDF-Extract(salt = "", secret)                  (HKDF-SHA256)
 //!     enc_key = HKDF-Expand(prk, "pixie-sealed v1 key", 32)
@@ -175,8 +179,8 @@ pub fn seal(gpa: std.mem.Allocator, secret: [32]u8, nonce: [12]u8, inner_json: [
     return out;
 }
 
-/// A decrypted image: its inner JSON and the image file's bytes.
-pub const Opened = struct { inner_json: []const u8, image: []const u8 };
+/// A decrypted image: its inner JSON, the image file's bytes and its caption (empty: none).
+pub const Opened = struct { inner_json: []const u8, image: []const u8, caption: []const u8 };
 
 /// Decrypts an `image.sealed` made by `seal`. Fails with `error.WrongSecret` if the
 /// secret doesn't belong to this image, `error.InvalidImage` for anything
@@ -192,19 +196,32 @@ pub fn open(gpa: std.mem.Allocator, secret: [32]u8, blob: []const u8) !Opened {
     const inner_len = std.mem.readInt(u32, plain[0..4], .big);
     if (inner_len > plain.len - 4) return error.InvalidImage;
     const inner_json = plain[4..][0..inner_len];
-    const Inner = struct { mime: []const u8, width: u32, height: u32, size: u64 };
+    const Inner = struct { mime: []const u8, width: u32, height: u32, size: u64, caption: []const u8 = "" };
     const inner = std.json.parseFromSliceLeaky(Inner, gpa, inner_json, .{}) catch return error.InvalidImage;
     if (inner.width == 0 or inner.width > common.max_side or inner.height == 0 or inner.height > common.max_side) return error.InvalidImage;
     if (inner.size == 0 or inner.size > common.max_image) return error.InvalidImage;
+    if (!common.isPlainText(inner.caption, common.max_caption)) return error.InvalidImage;
     // Only the one form `seal` and the page write, so no reader can see other values.
-    const canonical = try gpa.print("{{\"mime\":\"{s}\",\"width\":{d},\"height\":{d},\"size\":{d}}}", .{ inner.mime, inner.width, inner.height, inner.size });
-    if (!std.mem.eql(u8, canonical, inner_json)) return error.InvalidImage;
+    if (!std.mem.eql(u8, try innerJson(gpa, inner.mime, inner.width, inner.height, inner.size, inner.caption), inner_json)) return error.InvalidImage;
     const rest = plain[4 + inner_len ..];
     if (inner.size > rest.len) return error.InvalidImage;
     const img = rest[0..@intCast(inner.size)];
     if (!common.hasMagic(inner.mime, img)) return error.InvalidImage;
     for (rest[img.len..]) |b| if (b != 0) return error.InvalidImage;
-    return .{ .inner_json = inner_json, .image = img };
+    return .{ .inner_json = inner_json, .image = img, .caption = inner.caption };
+}
+
+/// The inner JSON in its one form (the page's `JSON.stringify` of
+/// `{mime, width, height, size}`, plus `caption` if there is one).
+pub fn innerJson(gpa: std.mem.Allocator, mime: []const u8, width: u32, height: u32, size: u64, caption: []const u8) error{OutOfMemory}![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.print(gpa, "{{\"mime\":\"{s}\",\"width\":{d},\"height\":{d},\"size\":{d}", .{ mime, width, height, size });
+    if (caption.len > 0) {
+        try out.appendSlice(gpa, ",\"caption\":");
+        try common.appendJsonString(gpa, &out, caption);
+    }
+    try out.append(gpa, '}');
+    return out.items;
 }
 
 // ---- tests ----------------------------------------------------------------
@@ -315,6 +332,11 @@ test "open: only the canonical inner form, within the limits, zero padding" {
         "{\"mime\":\"image/png\",\"width\":0,\"height\":1,\"size\":21}",
         "{\"mime\":\"image/png\",\"width\":1,\"height\":16385,\"size\":21}",
         "{\"mime\":\"image/png\",\"width\":1,\"height\":1,\"size\":2.1e1}",
+        "{\"mime\":\"image/png\",\"width\":1,\"height\":1,\"size\":21,\"caption\":\"\"}", // an empty caption is written without it
+        "{\"mime\":\"image/png\",\"width\":1,\"height\":1,\"caption\":\"a\",\"size\":21}", // order
+        "{\"mime\":\"image/png\",\"width\":1,\"height\":1,\"size\":21,\"caption\":\"\\u0041\"}", // another spelling of "A"
+        "{\"mime\":\"image/png\",\"width\":1,\"height\":1,\"size\":21,\"caption\":\"a\\nb\"}", // a control character
+        "{\"mime\":\"image/png\",\"width\":1,\"height\":1,\"size\":21,\"caption\":1}",
     };
     for (bad_inner) |inner| {
         try testing.expectError(error.InvalidImage, open(a, vec_secret, try seal(a, vec_secret, vec_nonce, inner, vec_image)));
@@ -322,6 +344,26 @@ test "open: only the canonical inner form, within the limits, zero padding" {
     // data hidden in the padding
     const with_extra = try std.mem.concat(a, u8, &.{ vec_image, "hidden" });
     try testing.expectError(error.InvalidImage, open(a, vec_secret, try seal(a, vec_secret, vec_nonce, vec_inner, with_extra)));
+}
+
+test "open: captions" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const caption = "<b>\"Sea\"</b> \\ · ☀️ שלום";
+    const inner = try innerJson(a, "image/png", 1, 1, vec_image.len, caption);
+    try testing.expectEqualStrings("{\"mime\":\"image/png\",\"width\":1,\"height\":1,\"size\":21,\"caption\":\"<b>\\\"Sea\\\"</b> \\\\ · ☀️ שלום\"}", inner);
+    const opened = try open(a, vec_secret, try seal(a, vec_secret, vec_nonce, inner, vec_image));
+    try testing.expectEqualStrings(caption, opened.caption);
+    try testing.expectEqualStrings(vec_image, opened.image);
+    // without one: the old form, unchanged
+    try testing.expectEqualStrings(vec_inner, try innerJson(a, "image/png", 1, 1, vec_image.len, ""));
+    try testing.expectEqualStrings("", (try open(a, vec_secret, try seal(a, vec_secret, vec_nonce, vec_inner, vec_image))).caption);
+    // the longest, and one byte more
+    const longest: [common.max_caption]u8 = @splat('"');
+    _ = try open(a, vec_secret, try seal(a, vec_secret, vec_nonce, try innerJson(a, "image/png", 1, 1, vec_image.len, &longest), vec_image));
+    const too_long: [common.max_caption + 1]u8 = @splat('x');
+    try testing.expectError(error.InvalidImage, open(a, vec_secret, try seal(a, vec_secret, vec_nonce, try innerJson(a, "image/png", 1, 1, vec_image.len, &too_long), vec_image)));
 }
 
 test "a well-formed encrypted image is valid" {

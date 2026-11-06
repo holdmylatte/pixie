@@ -83,8 +83,10 @@
   #box .bar a:hover, #box .bar button:hover { background: rgb(255 255 255 / .18); }
   #box .bar svg { width: .95rem; height: .95rem; }
   #box-close { width: 2.2rem; height: 2.2rem; padding: 0 !important; justify-content: center; }
-  #box .stage { position: relative; display: grid; place-items: center; min-height: 0; padding: 0 4.5rem 1.5rem; }
+  #box .stage { position: relative; display: grid; place-items: center; align-content: center; gap: .9rem; min-height: 0; padding: 0 4.5rem 1.5rem; }
   #box-img { max-width: 100%; max-height: calc(100vh - 6rem); border-radius: 8px; box-shadow: 0 20px 60px rgb(0 0 0 / .55); }
+  #box-caption { margin: 0; max-width: 42rem; text-align: center; font-size: .98rem; line-height: 1.45; text-wrap: pretty; overflow-wrap: anywhere; opacity: .92; }
+  #box.captioned #box-img { max-height: calc(100vh - 11rem); }
   #box .nav { position: absolute; top: 50%; translate: 0 -50%; width: 3rem; height: 3rem; border-radius: 50%; display: grid; place-items: center;
               border: 1px solid rgb(255 255 255 / .2); background: rgb(255 255 255 / .1); color: #fff; }
   #box .nav:hover { background: rgb(255 255 255 / .22); }
@@ -121,6 +123,7 @@
   <div class="stage">
     <button class="nav" id="box-prev" aria-label="Previous"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
     <img id="box-img" alt="">
+    <p id="box-caption" dir="auto" hidden></p>
     <button class="nav" id="box-next" aria-label="Next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
   </div>
 </div>
@@ -139,6 +142,14 @@
 
 const MAX_SIDE = 16384;            // common.max_side
 const MAX_IMAGE = 4 * 1024 * 1024; // common.max_image
+const MAX_CAPTION = 280;          // common.max_caption
+
+/** An image's caption as common.isPlainText takes it: at most 280 bytes of UTF-8 (no lone surrogates), no control characters. */
+function captionOk(text) {
+  if (typeof text !== "string" || text === "" || /[\u0000-\u001f\u007f]/.test(text)) return false;
+  const bytes = new TextEncoder().encode(text);
+  return bytes.length <= MAX_CAPTION && new TextDecoder().decode(bytes) === text;
+}
 const MAX_ITEMS = 1000;            // album.max_items
 const MAX_TITLE = 200;             // album.max_title
 const KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -360,7 +371,7 @@ function sealedItems(plain) {
   return text === canonical ? { title: inner.title, items: inner.items } : null;
 }
 
-/** An encrypted image's state -> { url (a blob URL), width, height }, checked as web/sealed.html does. */
+/** An encrypted image's state -> { url (a blob URL), width, height, caption (or "") }, checked as web/sealed.html does. */
 async function openImage(state, secret) {
   let blob;
   try { blob = readArchive(state).get("image.sealed"); } catch { return null; }
@@ -370,10 +381,11 @@ async function openImage(state, secret) {
   const side = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE;
   if (!inner || typeof inner !== "object" || typeof inner.mime !== "string" || !side(inner.width) || !side(inner.height)
       || !Number.isInteger(inner.size) || inner.size < 1 || inner.size > MAX_IMAGE
-      || parts.text !== JSON.stringify({ mime: inner.mime, width: inner.width, height: inner.height, size: inner.size })) return null;
+      || (inner.caption !== undefined && !captionOk(inner.caption)) // optional, never empty
+      || parts.text !== JSON.stringify({ mime: inner.mime, width: inner.width, height: inner.height, size: inner.size, caption: inner.caption })) return null;
   const image = parts.rest.subarray(0, inner.size);
   if (image.length !== inner.size || sniff(image) !== inner.mime || !parts.rest.subarray(inner.size).every((b) => b === 0)) return null;
-  return { url: URL.createObjectURL(new Blob([image], { type: inner.mime })), width: inner.width, height: inner.height };
+  return { url: URL.createObjectURL(new Blob([image], { type: inner.mime })), width: inner.width, height: inner.height, caption: inner.caption ?? "" };
 }
 
 // ---- the page ----
@@ -391,6 +403,10 @@ function show(i) {
   if (!tile?.src) return;
   shown = i;
   $("box-img").src = tile.src;
+  $("box-img").alt = tile.caption ?? "";
+  $("box-caption").textContent = tile.caption ?? "";
+  $("box-caption").hidden = !tile.caption;
+  $("box").classList.toggle("captioned", !!tile.caption);
   $("box-pos").textContent = `${i + 1} / ${tiles.length}`;
   $("box-open").href = openLink(tile.item);
   $("box-raw").hidden = !tile.item.file;
@@ -446,7 +462,7 @@ function tile(item, i) {
   button.setAttribute("aria-label", `Image ${i + 1}`);
   button.onclick = () => show(i);
   li.append(button);
-  return { item, src: null, button, li };
+  return { item, src: null, button, li, caption: "" };
 }
 
 /** Puts the image into its tile. */
@@ -480,7 +496,11 @@ function loadSealedLazily() {
       } catch {
         t.button.textContent = "Couldn't load this image";
       }
-      if (opened) fill(t, opened.url, opened.width, opened.height);
+      if (opened) {
+        t.caption = opened.caption;
+        if (t.caption) t.button.setAttribute("aria-label", `${t.button.getAttribute("aria-label")}: ${t.caption}`);
+        fill(t, opened.url, opened.width, opened.height);
+      }
       else t.li.classList.remove("wait");
     }
     busy = false;
