@@ -25,9 +25,6 @@ compresses it to WebP (about 1 MB) and strips location and camera data, unless
 you tick **Keep the original**. Your uploads are listed below, kept privately on
 your own node.
 
-Links look like `http://127.0.0.1:7509/v1/contract/web/<key>/`. A recipient
-opens the same path on their own node.
-
 **Albums** put several images under one link: **New album** in your list, pick
 images, give it a title. Public albums hold public images; encrypted albums hold
 encrypted images, and their link opens all of them. You can add, remove and
@@ -37,15 +34,22 @@ albums (it keeps their keys; **Export list** includes them, so keep it private).
 
 ## Build
 
-You need [Zig 0.17](https://ziglang.org/download/) and
-[freenet-zig](https://github.com/brianvar/freenet-zig), cloned side by side:
+You need [Zig 0.17](https://ziglang.org/download/). Pixie's source lives on
+Freenet, in Hive (a code host on Freenet). To clone it you need a running
+Freenet node and Hive's git helper, `git-remote-hive` (every repository page in
+Hive shows a one-line install):
 
 ```sh
-git clone https://github.com/brianvar/freenet-zig
-git clone <this repository> pixie
+git clone hive://7J1fJevnSjgovwroYUD2HVz132QHJ3UfyC7fm2nQRd2v/pixie
 cd pixie
 zig build test     # runs all tests; needs nothing else
 ```
+
+If your node isn't on port 7509, tell the helper first:
+`git config --global hive.node 127.0.0.1:7510`.
+
+[freenet-zig](https://github.com/brianvar/freenet-zig) is a URL dependency in
+`build.zig.zon`, so Zig fetches it on the first build; you don't clone it.
 
 To build the app itself you also need a signing key, made once per machine
 with `fdev` (Freenet's developer tool):

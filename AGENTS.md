@@ -2,9 +2,13 @@
 
 An image-sharing app on Freenet: public images (page link, raw image link,
 view counter) and encrypted images (one secret link). Built on `freenet-zig`,
-expected next to this folder at `../freenet-zig`.
+a URL dependency in `build.zig.zon` (pinned to a commit) that Zig fetches
+itself. To build against a local checkout instead, pass
+`--fork=<path to freenet-zig>` to `zig build`. Changing the pinned commit can
+change Pixie's id and every module's code hash (see "Releases").
 
-**Read `../freenet-zig/AGENTS.md` first.** Its constraints apply here: Zig
+**Read freenet-zig's AGENTS.md first** (in the fetched package, or
+<https://github.com/brianvar/freenet-zig>). Its constraints apply here: Zig
 0.17, no Node.js/npm in the project, no external build tools, commutative
 merges, byte-exact wire formats.
 
