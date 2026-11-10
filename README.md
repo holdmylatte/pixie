@@ -14,7 +14,11 @@ can show it. Nobody can change or replace an image once it's shared, including y
 
 ## Using it
 
-Open Pixie on your Freenet node, drop in an image and press **Share**. Pixie
+Pixie's permanent link:
+
+<http://127.0.0.1:7509/v1/contract/web/4NMu7hGUwBswEwQQKK4H7PVbucXq6d8ERKzRRWX5RDFD/>
+
+Open it on your Freenet node (7509 is the node's default port), drop in an image and press **Share**. Pixie
 compresses it to WebP (about 1 MB) and strips location and camera data, unless
 you tick **Keep the original**. Your uploads are listed below, kept privately on
 your own node.
