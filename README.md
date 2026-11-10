@@ -12,6 +12,8 @@ people with the link can see it.
 Every image is stored on Freenet as its own small web app, so any Freenet node
 can show it. Nobody can change or replace an image once it's shared, including you.
 
+![Screenshot](assets/screenshot.png)
+
 ## Using it
 
 Pixie's permanent link:
