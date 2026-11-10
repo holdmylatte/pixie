@@ -27,16 +27,28 @@ public viewer.
 | [PX-05](PX-05-password-links.md) | Password-protected encrypted links | P3 | open (parked) | contracts, viewers, page | M | new kind of encrypted image |
 | [PX-09](PX-09-comments.md) | Comments on public images | P3 | open (parked) | contracts, viewers, page | L | new public images, new contract |
 
-### Next (2026-11-06)
+### Next (end of 2026-11-06, last commit c543488; working tree clean)
 
-PX-01, PX-02, PX-03, PX-04, PX-06 and PX-07 (reactions) are done: their
-acceptance checks pass on real nodes (`nodetests/run.sh`, 28 checks). They ship
-with the next release, 1.2.0 (1.1.0 is the only release so far).
+Done and on main: PX-01, PX-02, PX-03, PX-04, PX-06 and PX-07 (reactions, with
+undo, a reactions-off switch, and the node's memory of views and reactions), plus
+remembered switches (settings delegate), "Save to your Pixie" (renamed from "Keep
+on your node") and `zig build publish`. All acceptance checks pass on real nodes
+in Chromium (`nodetests/run.sh`, 31 checks). They ship with the next release,
+1.2.0 (1.1.0 is the only release so far).
 
-1. Release 1.2.0 (below), when the user decides. Try it in Safari first: none of
-   PX-04's, PX-06's or PX-07's pages have run there.
-2. PX-08 waits for the user's decision. PX-05 (password links) and PX-09
-   (comments) are parked (P3, the user's calls, 2026-11-06).
+1. **Safari pass on the user's node** (the user tests there): captions, the crop
+   and rotate tools (and the crop box on a touch screen), reactions (give, take
+   back, after a reload, the off switch), the switches remembered without
+   jumping, "Save to your Pixie". None of these has run outside Chromium.
+2. **Then the user decides: PX-10 first, or release 1.2.0 first.** PX-10 (hosting
+   while Pixie is closed) needs delegate outbound messages in freenet-zig, then a
+   change to the uploads delegate; before 1.2.0 that costs no extra list key
+   change, after it one more `previous uploads` line.
+3. **Release 1.2.0** (below): set the `current` / `previous` lines, run
+   `nodetests/run.sh`, then `zig build publish -Drelease`.
+
+Waiting or parked: PX-08 waits for the user's decision; PX-05 (password links)
+and PX-09 (comments) are parked (P3, the user's calls, 2026-11-06).
 
 ### Next release (1.2.0): what it changes since 1.1.0
 

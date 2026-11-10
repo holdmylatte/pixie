@@ -18,8 +18,8 @@ sending ten links, and there's no way to add one more later.
   can only *point at* images; it can't contain them.
 - An updatable contract needs an owner key: freenet-zig's web container is the
   pattern (signed state, highest version wins, `../freenet-zig/src/webcontainer.zig`).
-  Beehive's keeper shows a delegate that holds Ed25519 keys and signs for its own
-  app (`../beehive/src/keeper.zig`).
+  Hive's keeper shows a delegate that holds Ed25519 keys and signs for its own
+  app (`../hive/src/keeper.zig`).
 - Encrypted images carry their key in the link fragment (`#k=`, `src/sealed.zig`).
 
 ## What to do
@@ -71,7 +71,7 @@ The format is in AGENTS.md ("Formats", Album). Why it looks like that:
 - **A new `albums` delegate**, not more of `uploads`. Losing a seed freezes the
   album for good, and every change to a delegate's code gives it new, empty
   storage that only a carry-over can fill (AGENTS.md, "Releases"). So the delegate
-  that holds seeds stays small and generic, like beehive's keeper, and changes
+  that holds seeds stays small and generic, like Hive's keeper, and changes
   rarely. It gets `previous albums` lines in release/hashes.txt and its own
   carry-over (`export`/`import`). The uploads list keeps the album entries
   (title, album secret) as it keeps images, so `uploads` doesn't change.

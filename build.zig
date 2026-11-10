@@ -103,7 +103,7 @@ pub fn build(b: *std.Build) void {
     release.addArtifactArg2(app.contract, .{ .prefix = "site=" });
 
     // zig build publish [-Dnode-port=7509] [-Dfdev=<path>]: the site to your node
-    // with fdev, after a full build (as beehive does). Only the site: the image,
+    // with fdev, after a full build (as hive does). Only the site: the image,
     // counter and reaction contracts go out with each upload, and the page
     // registers its delegates itself. With -Drelease it publishes only a build
     // that matches release/hashes.txt.
