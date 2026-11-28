@@ -55,7 +55,7 @@ const Record = struct {
 pub fn handle(d: *freenet.Delegate, msg: freenet.Inbound) !void {
     const app = switch (msg) {
         .application => |a| a,
-        .user_response, .unsupported => return,
+        .user_response, .contract_state, .unsupported => return,
     };
     const sender = switch (d.origin) {
         .web_app => |id| id,

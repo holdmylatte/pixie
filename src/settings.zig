@@ -31,7 +31,7 @@ const name = "settings";
 pub fn handle(d: *freenet.Delegate, msg: freenet.Inbound) !void {
     const app = switch (msg) {
         .application => |a| a,
-        .user_response, .unsupported => return,
+        .user_response, .contract_state, .unsupported => return,
     };
     try d.requireApp();
     const payload = app.payload;

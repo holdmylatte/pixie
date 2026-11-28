@@ -54,6 +54,7 @@ pub fn handle(d: *freenet.Delegate, msg: freenet.Inbound) !void {
     const app = switch (msg) {
         .application => |a| a,
         .user_response => return, // nothing here asks the user
+        .contract_state => return, // nor asks for a contract (getContract)
         .unsupported => return, // lifecycle events etc.
     };
     try d.requireApp();

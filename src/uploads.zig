@@ -50,6 +50,7 @@ pub fn handle(d: *freenet.Delegate, msg: freenet.Inbound) !void {
     const app = switch (msg) {
         .application => |a| a,
         .user_response => return, // Pixie never asks the user anything
+        .contract_state => return, // Pixie never asks for a contract (getContract)
         .unsupported => return, // lifecycle events etc.
     };
     try d.requireApp();
