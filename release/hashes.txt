@@ -28,21 +28,27 @@
 # never change, since Pixie's id (its URL, and the key of every delegate)
 # depends on it.
 
-# 1.2.0: changes uploads, pixie_image and pixie_sealed (1.1.0's become
-# `previous` lines below) and adds albums, pixie_album, pixie_reactions,
-# settings and pixie_memory. site and pixie_views are 1.1.0's.
+# 1.2.1: freenet-zig update (delegates ignore the new contract_state
+# message). Changes uploads, albums, settings, pixie_memory, pixie_image,
+# pixie_sealed and pixie_album (1.2.0's become `previous` lines below where
+# needed). site, pixie_views and pixie_reactions are unchanged.
 current site 332bbbaa89216cc044620da2b54b273ac81ecccd52c8b301a5fe7d3761f68ffb
-current uploads c618193eb633466f754097c5e2347357d9352befd2ec6d274696464ceb0c9a25
-current pixie_image 315390a9568bc96edb37c623f0521b1d8eef1aa265c7379d96940873e1bce126
-current pixie_sealed af1959a7def4342aee8a485624ed3f3411267c9cfa44827c9abafbf428ef10eb
+current uploads f14e5f41792c13fb31a071f556f9f73e9457661f041a4966d782bcc63563c2d3
+current pixie_image 2731372ba3343572176aac77759f10e531395e5d5c13cde636b3301abb23243e
+current pixie_sealed 070a9ac64b26a93fcfcb0fb8b5c22326bd1c916a9cefba46eb002b033553fa66
 current pixie_views 30eb90cb1de1a555b8e9e1a27581bb16d2c4d23508e10c0b5fbcda4d93aa2f6a
 current pixie_reactions 61bab1e603d45817af2478f4cdd520d1face72c244ebaec076d00de67de2e970
-current pixie_memory d0a7a914af210685a292d4c02ada0c2240ada1f271662469fc2795fabedd9a52
-current settings 094ebeadecee29d0d34722318463af33783ddc7aef8b8a9273a37f02e8262be8
-current albums 0fdc9fe0cad0196946c9d557389df514012e22832fb0672006af07d3697f394e
-current pixie_album de2841249e8c88b85c7a729a1cc96cb9df854a1f6a2d9ee22adaee9007444132
+current pixie_memory 03bdcda3735cdf7815805384328b34ba4e7908cf5389897677011220424b5ef9
+current settings 7b9aff4e97a575c41d1b7248d6081e83d256e186447328cb2219acd9b5cab47a
+current albums 83731475816bdc2bdc2c68b21ad8753a5eb5b940650bfcc3b20ad03a619d97d2
+current pixie_album 20efce24de7050f26c52be2596ef237659e318ed013d660bf5a6e7d76908e1d4
 
 # Earlier releases, newest first.
+previous uploads c618193eb633466f754097c5e2347357d9352befd2ec6d274696464ceb0c9a25 1.2.0 (1cc168a)
 previous uploads ed3a1bcc98d4d696a2f84309a149e452c952f73eef3c2788a979b06335f5a521 1.1.0 (e8d16b4)
+previous pixie_image 315390a9568bc96edb37c623f0521b1d8eef1aa265c7379d96940873e1bce126 1.2.0 (1cc168a)
 previous pixie_image 52ca49828819de3126e0d1bb11554400b7bf0f08948c6c55cb3773140fef4eda 1.1.0 (e8d16b4)
+previous pixie_sealed af1959a7def4342aee8a485624ed3f3411267c9cfa44827c9abafbf428ef10eb 1.2.0 (1cc168a)
 previous pixie_sealed f3bea4f82a8a5585c6951504272c8551789bad6f70fa99f2d276740e032552f0 1.1.0 (e8d16b4)
+previous pixie_album de2841249e8c88b85c7a729a1cc96cb9df854a1f6a2d9ee22adaee9007444132 1.2.0 (1cc168a)
+previous albums 0fdc9fe0cad0196946c9d557389df514012e22832fb0672006af07d3697f394e 1.2.0 (1cc168a)

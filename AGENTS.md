@@ -100,13 +100,11 @@ release will. On a release:
   that's acceptable.
 - **pixie_reactions** (new in 1.2.0, PX-07): like pixie_views. New public images
   take reactions under the new code; older ones keep theirs on their own pages.
-  The first release with it adds `current pixie_reactions`.
 - **settings** (new in 1.2.0): a changed delegate starts empty, so the switches go
-  back to their defaults once; no `previous` lines needed. The first release adds
-  `current settings`.
+  back to their defaults once; no `previous` lines needed.
 - **pixie_memory** (new in 1.2.0): its Wasm rides inside each public image's page,
   so a change gives new images a new (empty) delegate and old images keep theirs.
-  Changing it changes pixie_image's pin too. The first release adds `current pixie_memory`.
+  Changing it changes pixie_image's pin too. No `previous` lines needed.
 - **albums:** like uploads, but losing the keys freezes the albums. Move the old
   hash to `previous albums <hash> <note>`; the page copies the keys over
   (`carryOverAlbumKeys`: `list`, `export`, `import`). "Forget" on an album also
@@ -116,22 +114,27 @@ release will. On a release:
   known pixie_album code (`albumOwnerOf`), so a missing line means albums of that
   release can't be edited. They stay editable because an edit keeps the album's
   own page from its state (the old contract accepts only its own pin).
-- **pixie_sealed** (changed for the next release: the restyled encrypted viewer)
-  also gets `previous pixie_sealed` lines (an album opens its
+- **pixie_sealed** also gets `previous pixie_sealed` lines (an album opens its
   encrypted images through Pixie's `#open=`, which checks the code hash).
-- The first release with albums adds `current albums` and `current pixie_album`.
 - **site:** must not change. It changes Pixie's id: a new URL, a new key for
   every delegate, and the previous delegates refuse the new page (`requireApp`),
   so lists don't carry over. Keep the `pixie` signing key, freenet-zig's web
   container and the Zig version unchanged.
 
-1.1.0 (e8d16b4) is the only release so far: release/hashes.txt's `current` lines
-are its modules. The next release is 1.2.0 (`.version` already says so). It changes
-uploads (secrets kept, one value per image: 1.1.0's delegate becomes `previous
-uploads`), pixie_image and pixie_sealed (the pre-release review fixes, PX-01, PX-04,
-the redesign; 1.1.0's hashes become `previous` lines), and adds albums and
-pixie_album (PX-02). (Until 2026-11-06, hashes.txt listed 1.2.0 as released by
-mistake; it never was.)
+Releases so far (release/hashes.txt's `current` lines are the newest one's modules):
+
+- **1.1.0** (e8d16b4): the first.
+- **1.2.0** (1cc168a, 2026-11-10): changed uploads (secrets kept, one value per
+  image), pixie_image and pixie_sealed (the pre-release review fixes, PX-01, PX-04,
+  PX-06, the redesign), and added albums and pixie_album (PX-02), pixie_reactions
+  (PX-07), settings and pixie_memory. 1.1.0's uploads, pixie_image and pixie_sealed
+  became `previous` lines.
+- **1.2.1** (`.version` in build.zig.zon): freenet-zig pinned to 16495c0, whose
+  delegates get a new `contract_state` message (the reply to `getContract`); Pixie's
+  delegates ignore it, since none asks for a contract. That changed uploads, albums,
+  settings, pixie_memory, pixie_image, pixie_sealed and pixie_album; site,
+  pixie_views and pixie_reactions are 1.2.0's. 1.2.0's uploads, albums, pixie_image,
+  pixie_sealed and pixie_album became `previous` lines.
 
 ## Formats (the Zig files are the source of truth)
 
@@ -192,7 +195,7 @@ the sender id the node attests: `"img:<id hex>"` -> `"<viewed 0|1>"` then
 `" <kind>:<secret hex>"` per reaction. Requests: `get`, `react <kind> <hex>` (->
 `ok <hex>` or `had <hex>`: one secret per reaction), `forget <kind>`, `viewed`.
 
-Album (`src/album.zig`, PX-02, not released yet; the reasons are in
+Album (`src/album.zig`, PX-02, released in 1.2.0; the reasons are in
 tasks/PX-02-albums.md). Unlike images, an album changes: its owner signs new
 versions. One Ed25519 key per album, kept by the `albums` delegate.
 
@@ -365,8 +368,8 @@ the image's page. "Export list" includes album seeds (marked private).
   `{{alt}}` (the caption, or `common.default_alt`), HTML-escaped (`& < > "`,
   `common.htmlEscape` = the page's `pixieHtml`). Encrypted images carry it in the
   inner JSON, so it stays private; the encrypted viewer and the album page show it
-  (lightbox). It went in before the next release (1.2.0) because pixie_image and
-  pixie_sealed change then anyway. The uploader turns line breaks and tabs into spaces and trims
+  (lightbox). It went in for 1.2.0 because pixie_image and
+  pixie_sealed changed then anyway. The uploader turns line breaks and tabs into spaces and trims
   (`pixieCaption`); the field takes one per image, per row in the queue. Not in the
   uploads list (`max_info` is 512 bytes and changing it changes the delegate) and
   not in public albums (album.json has no field for it; PX-08, waiting for the user's decision).
@@ -439,8 +442,9 @@ the image's page. "Export list" includes album seeds (marked private).
   the contract gets a fresh recency. An image nobody asks for can vanish from the
   network entirely: "There is no last-resort PUT for a contract lost from near its
   key" (`ring/hosting.rs`). Delegates can subscribe durably (no TTL, kept across
-  restarts, 256 per delegate) and can run in the background with a user grant, but
-  freenet-zig doesn't expose that yet (PX-10).
+  restarts, 256 per delegate) and can run in the background with a user grant.
+  freenet-zig exposes the subscription since 16495c0 (`Delegate.subscribeContract`,
+  and `getContract` to read a contract); Pixie doesn't use either yet (PX-10).
 
 - **The node's gateway refuses web-app states with metadata over 1 kB or a packed
   archive over 100 MB** ("failed unpacking contract" in the browser). Public
@@ -690,8 +694,8 @@ the image's page. "Export list" includes album seeds (marked private).
   choice): its reading, decryption and checks are byte for byte the old ones. An
   image encrypted by the page's `pixieSeal` decrypts in the new page in jsc (good,
   missing and wrong key, missing image; one request), and pixie_sealed accepts
-  that state with the new pin. **pixie_sealed changes at the next release** (new
-  encrypted keys; move 1.1.0's hash to `previous pixie_sealed`).
+  that state with the new pin. Released in 1.2.0 (new encrypted keys; 1.1.0's
+  hash is a `previous pixie_sealed` line).
 
 - **Albums, step 1 (PX-02, 2026-11-06):** `src/album.zig` and its 21 tests pass
   (`zig build test`, with a stand-in pinned page); its Wasm passes the ABI check.
@@ -728,8 +732,7 @@ the image's page. "Export list" includes album seeds (marked private).
   add versions, the other kind refused, turned on after sharing, an encrypted
   album that opens with the list's secret, a refused album write tried again).
 
-- **"Keep this image" (PX-01, 2026-11-06):** not released (pixie_image changes;
-  `zig build -Drelease` stops on it until `current pixie_image` is updated). Checked
+- **"Keep this image" (PX-01, 2026-11-06):** released in 1.2.0. Checked
   in jsc against the real freenet.js and a fake node: asking, saving as kept,
   subscribing, already kept / own image, an image of the 1.1.0 pixie_image, and
   refusals (another contract's state, pixie_sealed, a node answering with another
@@ -745,8 +748,7 @@ the image's page. "Export list" includes album seeds (marked private).
   run in a browser yet.
 
 - **Upgrades: carry-over from 1.1.0 (2026-11-06).** `zig build -Drelease`
-  passed with release/hashes.txt as it was then (listing 1.2.0 as released, by
-  mistake; it now fails until the next release's lines are set); the site key is unchanged (`4NMu7…`) and the
+  passed with release/hashes.txt as it was then; the site key is unchanged (`4NMu7…`) and the
   web container is byte-identical to the e8d16b4 build. Rebuilding e8d16b4 gives
   uploads delegate key `3Xt8s35g…` (code hash `ed3a1bcc…`), the one registered on
   the developer's node, and the page's `delegateAt` computes the same key. A
@@ -757,11 +759,16 @@ the image's page. "Export list" includes album seeds (marked private).
   second visit, a forgotten image not coming back, no error when the old delegate
   isn't on the node. Not yet run against a real node with a 1.1.0 list.
 
+- **1.2.1: the freenet-zig update (2026-11-28):** `zig build test`, `zig build`
+  and `zig build -Drelease` pass with freenet-zig 16495c0; `nodetests/run.sh`: all
+  31 checks pass. The built previous.js lists every 1.2.0 hash from
+  release/hashes.txt. Not yet run against a real node with a 1.2.0 list.
+
 ## Not done yet / ideas
 
 - Hosting that lasts while Pixie is closed: freenet-core lets a delegate subscribe
-  (durable, no TTL); freenet-zig doesn't support delegate outbound messages yet.
-  tasks/PX-10-hosting-without-pixie-open.md.
+  (durable, no TTL), and freenet-zig now exposes it (`subscribeContract`, since
+  16495c0). tasks/PX-10-hosting-without-pixie-open.md.
 - River integration (README "For other apps").
 - Upload progress / longer timeouts.
 

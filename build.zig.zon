@@ -1,6 +1,6 @@
 .{
     .name = .pixie,
-    .version = "1.2.0",
+    .version = "1.2.1",
     .fingerprint = 0xaadbd38aa9c1aee9,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
